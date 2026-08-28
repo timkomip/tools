@@ -1,0 +1,245 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCenter(t *testing.T) {
+	// The layout matches the original tool's, so the padding rule has to match
+	// Python's str.center exactly, including which side gets the odd space.
+	tests := []struct {
+		s    string
+		w    int
+		want string
+	}{
+		{"a", 4, " a  "},
+		{"ab", 5, "  ab "},
+		{"-", 8, "   -    "},
+		{"●", 8, "   ●    "},
+		{"→agents", 8, "→agents "},
+		{"x", 3, " x "},
+		{"abc", 9, "   abc   "},
+		{"toolong", 4, "toolong"},
+	}
+	for _, tc := range tests {
+		if got := center(tc.s, tc.w); got != tc.want {
+			t.Errorf("center(%q, %d) = %q, want %q", tc.s, tc.w, got, tc.want)
+		}
+	}
+}
+
+func TestLjust(t *testing.T) {
+	if got := ljust("ab", 5); got != "ab   " {
+		t.Errorf("ljust = %q", got)
+	}
+	if got := ljust("abcdef", 3); got != "abcdef" {
+		t.Errorf("ljust should not truncate, got %q", got)
+	}
+}
+
+func TestRenderCell(t *testing.T) {
+	tests := []struct {
+		name string
+		e    *Entry
+		want string
+	}{
+		{"absent", nil, "   -    "},
+		{"broken", &Entry{Kind: KindBroken}, "   ✗    "},
+		{"link", &Entry{Kind: KindLink, TargetRoot: "agents"}, "→agents "},
+		{"link outside every root", &Entry{Kind: KindLink}, "  →ext  "},
+		{"real dir", &Entry{Kind: KindDir}, "   ●    "},
+		{"marked real dir", &Entry{Kind: KindDir, Mark: "b"}, "   ●b   "},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := renderCell(tc.e, 8); got != tc.want {
+				t.Errorf("renderCell = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenderCellTruncatesLongTarget(t *testing.T) {
+	got := renderCell(&Entry{Kind: KindLink, TargetRoot: "averylongrootlabel"}, 8)
+	if width(got) != 8 {
+		t.Errorf("renderCell = %q (width %d), want width 8", got, width(got))
+	}
+}
+
+func TestPrintReport(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	cfg.Source = "test config"
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+
+	mkSkill(t, store, "alpha", "a")
+	mkSkill(t, claude, "alpha", "different")
+	mkSkill(t, claude, "beta", "b")
+	writeFile(t, claude+"/loose.md", "x")
+
+	sc := ScanRoots(cfg, false)
+	diverged := MarkDivergence(cfg, sc)
+	out := capture(t, func() { PrintReport(cfg, sc, diverged, "") })
+
+	for _, want := range []string{
+		"store: ~/.agents/skills",
+		"config: test config",
+		"stray files: loose.md",
+		"CONTENT DIFFERS",
+		"alpha",
+		"legend:",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report is missing %q\n%s", want, out)
+		}
+	}
+
+	// The header line and every row must be the same width.
+	lines := strings.Split(out, "\n")
+	var ruler string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "---") {
+			ruler = l
+		}
+	}
+	if ruler == "" {
+		t.Fatalf("no table ruler found in:\n%s", out)
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, "alpha") || strings.HasPrefix(l, "beta") {
+			if width(l) != width(ruler) {
+				t.Errorf("row %q has width %d, ruler is %d", l, width(l), width(ruler))
+			}
+		}
+	}
+}
+
+func TestPrintReportFilters(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+
+	mkSkill(t, store, "alpha", "a")
+	mkSkill(t, claude, "alpha", "different")
+	mkSkill(t, claude, "solo", "s")
+
+	sc := ScanRoots(cfg, false)
+	diverged := MarkDivergence(cfg, sc)
+
+	diffs := capture(t, func() { PrintReport(cfg, sc, diverged, "diffs") })
+	if !strings.Contains(diffs, "DIVERGENT SKILLS") || !strings.Contains(diffs, "alpha") {
+		t.Errorf("--diffs output = %q", diffs)
+	}
+	if strings.Contains(diffs, "solo") {
+		t.Error("--diffs should not list identical skills")
+	}
+
+	unique := capture(t, func() { PrintReport(cfg, sc, diverged, "unique") })
+	if !strings.Contains(unique, "SINGLE-ROOT SKILLS") || !strings.Contains(unique, "solo") {
+		t.Errorf("--unique output = %q", unique)
+	}
+	if strings.Contains(unique, "alpha") {
+		t.Error("--unique should not list skills present in two roots")
+	}
+}
+
+func TestPrintReportEmpty(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents")
+	sc := ScanRoots(cfg, false)
+	out := capture(t, func() { PrintReport(cfg, sc, nil, "") })
+	if !strings.Contains(out, "(none)") {
+		t.Errorf("output = %q", out)
+	}
+}
+
+func TestPrintReportBrokenAndDuplicates(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+
+	mkSkill(t, store, "dup", "same")
+	mkSkill(t, claude, "dup", "same")
+	symlinkBroken(t, store, claude, "ghost")
+
+	sc := ScanRoots(cfg, false)
+	out := capture(t, func() { PrintReport(cfg, sc, MarkDivergence(cfg, sc), "") })
+
+	if !strings.Contains(out, "BROKEN LINKS") || !strings.Contains(out, "ghost") {
+		t.Errorf("missing broken links section:\n%s", out)
+	}
+	if !strings.Contains(out, "IDENTICAL COPIES") || !strings.Contains(out, "agents = claude") {
+		t.Errorf("missing identical copies section:\n%s", out)
+	}
+}
+
+func TestDoList(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "a")
+
+	if rc := capture2(t, func() int { return DoList(cfg, nil) }); rc != 0 {
+		t.Errorf("rc = %d", rc)
+	}
+	if rc := capture2(t, func() int { return DoList(cfg, []string{"--bogus"}) }); rc != 2 {
+		t.Errorf("unknown option rc = %d, want 2", rc)
+	}
+	if rc := capture2(t, func() int { return DoList(cfg, []string{"--unique"}) }); rc != 0 {
+		t.Errorf("--unique rc = %d", rc)
+	}
+}
+
+func TestDoDiff(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "one")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "two")
+	mkSkill(t, cfg.Roots[0].Path, "solo", "s")
+	sc := ScanRoots(cfg, false)
+
+	out := capture(t, func() {
+		if rc := DoDiff(cfg, sc, []string{"alpha"}); rc != 0 {
+			t.Errorf("rc = %d", rc)
+		}
+	})
+	if !strings.Contains(out, "alpha: agents vs claude") {
+		t.Errorf("output = %q", out)
+	}
+
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, nil) }); rc != 2 {
+		t.Error("a missing NAME should be a usage error")
+	}
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"nope"}) }); rc != 1 {
+		t.Error("an unknown skill should exit 1")
+	}
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"solo"}) }); rc != 1 {
+		t.Error("a skill in one root should exit 1")
+	}
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"alpha", "agents", "nope"}) }); rc != 1 {
+		t.Error("an unknown root should exit 1")
+	}
+}
+
+func TestDoConfig(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	cfg.Roots = append(cfg.Roots, Root{"ghost", home + "/.ghost/skills"})
+	cfg.Source = "built-in defaults (no config file)"
+
+	out := capture(t, func() { DoConfig(cfg) })
+	for _, want := range []string{"(store)", "~/.agents/skills", "missing", "ignored when hashing", "skill-link init"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("config output missing %q\n%s", want, out)
+		}
+	}
+}
+
+func symlinkBroken(t *testing.T, store, dir, name string) {
+	t.Helper()
+	if err := os.Symlink(filepath.Join(store, "gone"), filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+}

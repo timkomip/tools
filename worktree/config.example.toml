@@ -1,0 +1,23 @@
+# worktree config — see the README for every key.
+# These globals apply to any repo no [[rule]] matches.
+
+# Where worktrees go. Placeholders: {repo} {branch} {slug} {repo_root} {parent}
+# A relative path resolves from the repo root.
+dir   = "../worktrees/{repo}/{slug}"
+base  = "origin/HEAD"   # base ref for a new branch; origin/HEAD = origin's default
+copy  = []              # local-only files copied into each new worktree
+fetch = true            # fetch origin before creating
+
+# Dirs scanned (one level) so `worktree <repo> <branch>` works from anywhere.
+search = ["~/code/example-org/repos", "~/code/timkomip", "~/code/spikes"]
+
+# Per-location overrides. The first rule whose match hits the repo path wins;
+# keys it leaves out fall back to the globals above.
+[[rule]]
+match = "~/code/example-org/repos/*"
+dir   = "~/code/example-org/worktrees/{repo}/{slug}"
+copy  = ["mise.toml"]
+
+[[rule]]
+match = "~/code/github/*/*"          # org checkouts: keep worktrees out of the tree
+dir   = "~/worktrees/{repo}/{slug}"

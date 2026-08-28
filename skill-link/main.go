@@ -1,0 +1,136 @@
+// Command skill-link manages agent skills that live in one store and are
+// symlinked out to every agent config dir.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const usage = `skill-link — manage agent skills that live in one store and are symlinked out.
+
+Real skill directories live in the STORE (by default ~/.agents/skills). Every
+other agent config dir gets a symlink into it.
+
+Usage:
+  skill-link                              audit report (same as ` + "`list`" + `)
+  skill-link list [flags]                 audit report
+  skill-link link <skill>... <dest>...    symlink skill(s) from the store into dest(s)
+  skill-link unlink <skill>... <dest>...  remove those symlink(s)
+  skill-link init [--force]               write a starter config file
+  skill-link config                       show the resolved config and where it came from
+
+A dest is either a root label from the table (claude, codex, ...) or a path — an
+agent config dir (~/.claude) or a skills dir itself (~/.claude/skills).
+
+List flags:
+  --diffs             only skills whose copies differ
+  --unique            only skills that live in a single root
+  --diff NAME [A B]   unified diff of NAME between two roots
+  --prune             delete broken symlinks
+
+Global flags (accepted anywhere on the line):
+  --config PATH       config file to use
+  --all               include dot-entries (.system, etc.)
+  --no-color
+
+CONFIG
+  TOML. The first of these that exists wins:
+    1. --config PATH
+    2. $SKILL_LINK_CONFIG
+    3. $XDG_CONFIG_HOME/skill-link/config.toml  (default ~/.config/skill-link/config.toml)
+    4. built-in defaults — ~/.agents, ~/.claude, ~/.codex, whichever exist
+
+    store = "agents"
+
+    [roots]
+    agents = "~/.agents/skills"
+    claude = "~/.claude/skills"
+    codex  = "~/.codex/skills"
+
+    [options]
+    ignore_names   = [".DS_Store", ".git"]
+    config_markers = ["skills", "settings.json", "AGENTS.md"]
+
+  roots   label = path. The key is the column label in the table, and the key
+          order is the column order. A path whose last component is not "skills"
+          gets "skills" appended, so "~/.claude" and "~/.claude/skills" mean the
+          same thing.
+  store   which root holds the real directories — a label, or a path matching one
+          of the roots. Defaults to the first root.
+  options optional. ignore_names: skipped when hashing a skill for comparison.
+          config_markers: what makes a path look like an agent config dir.
+
+  ` + "`skill-link init`" + ` writes the defaults out as a config file you can edit.
+`
+
+// showHidden includes dot-entries such as .system in the report.
+var showHidden bool
+
+// takeGlobalFlags pulls --config/--all/--no-color out of argv wherever they appear.
+func takeGlobalFlags(argv []string) (configPath string, rest []string, err error) {
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		switch {
+		case a == "--config":
+			i++
+			if i >= len(argv) {
+				return "", nil, fmt.Errorf("--config needs a path")
+			}
+			configPath = argv[i]
+		case len(a) > 9 && a[:9] == "--config=":
+			configPath = a[9:]
+		case a == "--no-color":
+			useColor = false
+		case a == "--all":
+			showHidden = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return configPath, rest, nil
+}
+
+func fatalf(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", a...)
+	os.Exit(1)
+}
+
+func run() int {
+	configPath, args, err := takeGlobalFlags(os.Args[1:])
+	if err != nil {
+		fatalf("%v", err)
+	}
+
+	cmd := ""
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+
+	switch cmd {
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+		return 0
+	case "init":
+		return DoInit(configPath, args[1:])
+	}
+
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		fatalf("%v", err)
+	}
+
+	switch cmd {
+	case "config":
+		return DoConfig(cfg)
+	case "link":
+		return DoLink(cfg, args[1:])
+	case "unlink":
+		return DoUnlink(cfg, args[1:])
+	case "list":
+		return DoList(cfg, args[1:])
+	}
+	return DoList(cfg, args)
+}
+
+func main() { os.Exit(run()) }

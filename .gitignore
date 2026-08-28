@@ -1,0 +1,15 @@
+# Go build and test output
+bin/
+coverage.out
+*.test
+*.prof
+
+# Local configuration
+config.toml
+
+# Editor and operating-system files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

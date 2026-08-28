@@ -1,0 +1,18 @@
+# skill-link config — see the README for every key.
+# The store holds the real skill directories; every other root symlinks into it.
+
+store = "agents"
+
+# label = path. Key order is the column order in the table.
+# A path whose last component is not "skills" gets "skills" appended.
+[roots]
+agents       = "~/.agents/skills"
+claude       = "~/.claude/skills"
+claude-work  = "~/.claude-work"
+codex        = "~/.codex/skills"
+codex-work   = "~/.codex-work"
+
+# Both keys are optional; omit the table to keep the built-in defaults.
+[options]
+ignore_names   = [".DS_Store", ".git", "__pycache__", ".skill-lock.json"]
+config_markers = ["skills", "settings.json", "config.toml", "AGENTS.md", "CLAUDE.md"]

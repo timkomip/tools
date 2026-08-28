@@ -1,0 +1,129 @@
+# worktree
+
+`git worktree add` with the bookkeeping already decided: where the worktree goes, what it
+branches from, and which local-only files come along. The location comes from your config, not
+the current directory, so running it anywhere puts the worktree where that repo's worktrees live.
+
+```
+$ worktree eng/8400/cache-ttl
+Creating new branch eng/8400/cache-ttl from origin/main
+✓ eng/8400/cache-ttl  a1b2c3d
+  copied mise.toml
+
+cd /Users/you/code/example-org/worktrees/example-api/eng-8400-cache-ttl
+```
+
+```
+$ worktree list
+
+▌ example-api  3 worktrees  ~/code/example-org
+  * main                  a1b2c3d  repos/
+    eng/8400-cache-ttl    4d5e6f7  worktrees/
+    eng/8123-retry-fix    89abcde  worktrees/
+```
+
+## Build and install
+
+Go 1.26 (pinned in `mise.toml`) and nothing else. With [mise](https://mise.jdx.dev) installed,
+`mise install` gets the toolchain.
+
+```sh
+make                # build ./bin/worktree
+make test           # run the tests
+make install        # install to ~/bin
+make check          # fmt, vet and test
+```
+
+`make install` writes to `$WORKTREE_INSTALL_DIR`, which defaults to `~/bin`:
+
+```sh
+WORKTREE_INSTALL_DIR=/usr/local/bin make install
+```
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `worktree` | List this repo's worktrees (same as `list`) |
+| `worktree <branch>` | Create a worktree for the repo you are in |
+| `worktree <repo> <branch>` | Same, for a repo in one of the `search` dirs (or a path) |
+| `worktree list [-f] [<repo>]` | List a repo's worktrees |
+| `worktree config` | Show the resolved config and what applies to the repo you are in |
+| `worktree init [--force]` | Write a starter config file |
+
+If the branch exists locally it is checked out; if it only exists on origin you get a local
+tracking branch; otherwise a new branch is created from the base ref. Slashes in a branch name
+become dashes in the directory name.
+
+Create options are `-b/--base REF` to set the base for a new branch and `--no-fetch` to skip the
+fetch. The list option `-f/--full-path` disables path truncation, so long rows may wrap. Global
+flags work anywhere on the line: `--config PATH`, `-n/--no-color`, and `-h`.
+
+Being inside a linked worktree is fine. Git points back at the main checkout, so
+`worktree list` and `worktree <branch>` behave the same from anywhere in the repo.
+
+## Configuration
+
+The config file is TOML. The first of these that exists wins:
+
+1. `--config PATH`
+2. `$WORKTREE_CONFIG`
+3. `$XDG_CONFIG_HOME/worktree/config.toml` (default `~/.config/worktree/config.toml`)
+4. Built-in defaults
+
+With options 1 and 2, a missing file is an error. With option 3 it silently falls through to the
+defaults, so `worktree` works with no config at all: worktrees land in `../worktrees/<repo>/<slug>`,
+beside the checkout.
+
+```toml
+dir    = "../worktrees/{repo}/{slug}"
+base   = "origin/HEAD"
+copy   = []
+fetch  = true
+search = ["~/code/example-org/repos", "~/code/timkomip"]
+
+[[rule]]
+match = "~/code/example-org/repos/*"
+dir   = "~/code/example-org/worktrees/{repo}/{slug}"
+copy  = ["mise.toml"]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `dir` | Where worktrees go. A relative path resolves from the repo root. `~` and `$VARS` are expanded. |
+| `base` | Base ref for a new branch. `origin/HEAD` means whatever origin calls its default branch, worked out per repo (falling back to `origin/main`, `origin/master`, `main`, `master`). |
+| `copy` | Local-only files copied from the main checkout into a new worktree. Missing ones are skipped. |
+| `fetch` | Fetch origin before creating. Skipped anyway when the repo has no `origin`. |
+| `search` | Dirs scanned one level deep, so `worktree <repo> <branch>` works from anywhere. |
+| `[[rule]]` | Per-location overrides described below. |
+
+### Templates
+
+`dir` is a template. Placeholders:
+
+| | |
+| --- | --- |
+| `{repo}` | Directory name of the main checkout |
+| `{branch}` | Branch name as typed, slashes and all |
+| `{slug}` | Branch with `/` flattened to `-`, which is the usual directory name |
+| `{repo_root}` | Absolute path of the main checkout |
+| `{parent}` | Directory holding the main checkout |
+
+An unknown placeholder is an error when the config loads, not when you first use it.
+
+### Rules
+
+`[[rule]]` blocks override the globals for repos in a particular place. The first matching rule
+wins, so order rules from specific to general. Any key it leaves out falls back to the globals. A
+rule can set `dir`, `base`, `copy` and `fetch`.
+
+`match` is matched against the main checkout's path:
+
+- **A plain path** matches that directory and everything under it: `~/code/example-org/repos`.
+- **A glob** matches segment by segment, where `*` stays inside one segment and `**` spans any
+  number: `~/code/example-org/repos/*`, `~/code/**/repos/*`.
+- **A relative pattern** matches any tail of the path, so `example-org/repos/*` works without
+  spelling out your home directory.
+
+`worktree config` prints the rules in order and, when you are inside a repo, which one applied and
+where a worktree would land.
