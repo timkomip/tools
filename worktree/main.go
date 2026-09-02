@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 const usage = `worktree — create git worktrees in a configured location.
@@ -12,20 +13,31 @@ Where a worktree lands comes from the config, not the cwd: a global dir template
 plus per-location rules. Slashes in a branch name become dashes in the directory.
 
 Usage:
-  worktree                             list this repo's worktrees (same as 'list')
-  worktree [options] <branch>          create a worktree for the repo you are in
-  worktree [options] <repo> <branch>   same, for a repo in one of the search dirs
-  worktree list [-f] [<repo>]          list a repo's worktrees
-  worktree config                      show the resolved config and what applies here
-  worktree init [--force]              write a starter config file
+  worktree                              list this repo's worktrees (same as 'list')
+  worktree add [options] <branch>       create a worktree for the repo you are in
+  worktree add [options] <repo> <branch>  same, for a repo in one of the search dirs
+  worktree remove [options] [<repo>] <branch>  remove a worktree
+  worktree list [-f] [<repo>]           list a repo's worktrees
+  worktree config                       show the resolved config and what applies here
+  worktree init [--force]               write a starter config file
 
-If the branch exists (locally or on origin) it is checked out; otherwise a new
-branch is created from the base ref. A branch already checked out somewhere is an
-error, as is a destination that already exists.
+Aliases: add/create/new, remove/rm, list/ls.
 
-Create options:
+On add, if the branch exists (locally or on origin) it is checked out; otherwise a
+new branch is created from the base ref. A branch already checked out somewhere is
+an error, as is a destination that already exists.
+
+Add options:
   -b, --base REF   base ref for a new branch (default: the configured base)
       --no-fetch   skip 'git fetch origin'
+
+Remove options:
+  -f, --force      remove even though the worktree has uncommitted changes
+  -d               also delete the branch (refuses if it is not merged)
+  -D               also delete the branch, merged or not
+
+Remove takes a branch name, or the worktree's directory name. It refuses to throw
+away uncommitted work — including untracked files — unless --force.
 
 List options:
   -f, --full-path  show full untruncated paths (may wrap)
@@ -99,15 +111,20 @@ func run() int {
 		fatalf("%v", err)
 	}
 
+	// -h anywhere wins, so `worktree add --help` explains itself.
+	for _, a := range args {
+		if a == "-h" || a == "--help" || a == "help" {
+			fmt.Print(usage)
+			return 0
+		}
+	}
+
 	cmd := ""
 	if len(args) > 0 {
 		cmd = args[0]
 	}
 
 	switch cmd {
-	case "-h", "--help", "help":
-		fmt.Print(usage)
-		return 0
 	case "init":
 		return DoInit(configPath, args[1:])
 	}
@@ -127,8 +144,23 @@ func run() int {
 	case "-l", "--list", "-f", "--full-path":
 		// `worktree -l` and `worktree -f` keep working as bare list flags.
 		return DoList(cfg, args)
+	case "add", "create", "new":
+		return DoCreate(cfg, args[1:])
+	case "remove", "rm", "delete":
+		return DoRemove(cfg, args[1:])
 	}
-	return DoCreate(cfg, args)
+	return failUnknownCommand(cmd)
+}
+
+// failUnknownCommand points at the subcommand, since a bare branch name used to
+// mean "create" and no longer does.
+func failUnknownCommand(cmd string) int {
+	if strings.HasPrefix(cmd, "-") {
+		return fail(fmt.Sprintf("unknown option: %s", cmd), "try: worktree --help")
+	}
+	return fail(fmt.Sprintf("unknown command: %s", cmd),
+		"to create a worktree: worktree add "+cmd,
+		"commands: add, remove, list, config, init")
 }
 
 func main() { os.Exit(run()) }

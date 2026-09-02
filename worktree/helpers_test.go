@@ -151,3 +151,10 @@ func quiet(t *testing.T, fn func() int) int {
 	defer func() { os.Stderr = old }()
 	return fn()
 }
+
+func rmFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}

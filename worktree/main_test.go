@@ -83,6 +83,19 @@ func TestTakeGlobalFlagsNeedsAPath(t *testing.T) {
 	}
 }
 
+func TestRunRejectsABareBranchName(t *testing.T) {
+	home := testHome(t)
+	repo := initRepo(t, filepath.Join(home, "code", "relay"))
+	t.Chdir(repo)
+	writeFile(t, filepath.Join(home, "c.toml"), "dir = \"~/wt/{repo}/{slug}\"\n")
+
+	os.Args = []string{"worktree", "eng/123", "--config=" + filepath.Join(home, "c.toml")}
+	rc := quiet(t, func() int { return capturedRC(t, run) })
+	if rc == 0 {
+		t.Error("a bare branch name should now be an unknown command")
+	}
+}
+
 func TestRunDispatch(t *testing.T) {
 	home := testHome(t)
 	repo := initRepo(t, filepath.Join(home, "code", "relay"))
@@ -101,6 +114,9 @@ func TestRunDispatch(t *testing.T) {
 		{"bare list flag", []string{"-l", cfgArg}, "1 worktree"},
 		{"config", []string{"config", cfgArg}, "HERE"},
 		{"help", []string{"--help"}, "Usage:"},
+		{"help after a command", []string{"add", "--help"}, "Usage:"},
+		{"add", []string{"add", "--no-fetch", "eng/1", cfgArg}, "cd "},
+		{"remove", []string{"remove", "eng/1", cfgArg}, "removed"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

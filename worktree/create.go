@@ -34,11 +34,11 @@ func DoCreate(cfg *Config, args []string) int {
 	}
 
 	if len(pos) == 0 {
-		return fail("branch name required", "usage: worktree [options] [<repo>] <branch>")
+		return fail("branch name required", "usage: worktree add [options] [<repo>] <branch>")
 	}
 	if len(pos) > 2 {
 		return fail(fmt.Sprintf("too many arguments (got %q)", pos[2]),
-			"usage: worktree [options] [<repo>] <branch>")
+			"usage: worktree add [options] [<repo>] <branch>")
 	}
 	repoArg, branch := "", pos[0]
 	if len(pos) == 2 {
@@ -199,7 +199,7 @@ func failResolve(cfg *Config, arg string, err error) int {
 	if arg == "" {
 		return fail(err.Error(),
 			"cwd: "+tildePath(mustCwd()),
-			"hint: pass the repo explicitly — worktree <repo> <branch>")
+			"hint: pass the repo explicitly — worktree add <repo> <branch>")
 	}
 	if repos := knownRepos(cfg); len(repos) > 0 {
 		return fail(err.Error(), "known repos:", "  "+strings.Join(repos, "\n  "))
@@ -207,7 +207,7 @@ func failResolve(cfg *Config, arg string, err error) int {
 	if len(cfg.Search) == 0 {
 		return fail(err.Error(),
 			"no search dirs configured — add them to "+cfg.Source,
-			"or pass a path: worktree ../other-repo <branch>")
+			"or pass a path: worktree add ../other-repo <branch>")
 	}
 	return fail(err.Error(), "searched: "+strings.Join(cfg.Search, ", "))
 }

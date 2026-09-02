@@ -5,7 +5,7 @@ branches from, and which local-only files come along. The location comes from yo
 the current directory, so running it anywhere puts the worktree where that repo's worktrees live.
 
 ```
-$ worktree eng/8400/cache-ttl
+$ worktree add eng/8400/cache-ttl
 Creating new branch eng/8400/cache-ttl from origin/main
 ✓ eng/8400/cache-ttl  a1b2c3d
   copied mise.toml
@@ -45,22 +45,56 @@ WORKTREE_INSTALL_DIR=/usr/local/bin make install
 | Command | What it does |
 | --- | --- |
 | `worktree` | List this repo's worktrees (same as `list`) |
-| `worktree <branch>` | Create a worktree for the repo you are in |
-| `worktree <repo> <branch>` | Same, for a repo in one of the `search` dirs (or a path) |
-| `worktree list [-f] [<repo>]` | List a repo's worktrees |
+| `worktree add <branch>` | Create a worktree for the repo you are in |
+| `worktree add <repo> <branch>` | Same, for a repo in one of the `search` dirs (or a path) |
+| `worktree remove <branch>` | Remove a worktree (alias `rm`) |
+| `worktree list [-f] [<repo>]` | List a repo's worktrees (alias `ls`) |
 | `worktree config` | Show the resolved config and what applies to the repo you are in |
 | `worktree init [--force]` | Write a starter config file |
+
+`add` also answers to `create` and `new`.
 
 If the branch exists locally it is checked out; if it only exists on origin you get a local
 tracking branch; otherwise a new branch is created from the base ref. Slashes in a branch name
 become dashes in the directory name.
 
-Create options are `-b/--base REF` to set the base for a new branch and `--no-fetch` to skip the
+Add options are `-b/--base REF` to set the base for a new branch and `--no-fetch` to skip the
 fetch. The list option `-f/--full-path` disables path truncation, so long rows may wrap. Global
 flags work anywhere on the line: `--config PATH`, `-n/--no-color`, and `-h`.
 
-Being inside a linked worktree is fine. Git points back at the main checkout, so
-`worktree list` and `worktree <branch>` behave the same from anywhere in the repo.
+## Removing
+
+```
+$ worktree remove eng/8400/cache-ttl
+✓ removed eng/8400/cache-ttl  ~/code/example-org/worktrees/example-api/eng-8400-cache-ttl
+```
+
+The argument is a branch name or the worktree's directory name. Removal stops if the worktree
+has uncommitted changes — untracked files included — so nothing you have not committed is lost:
+
+```
+$ worktree rm eng/8400/cache-ttl
+error: eng/8400/cache-ttl has uncommitted changes
+       ~/code/example-org/worktrees/example-api/eng-8400-cache-ttl
+
+        M src/cache.go
+       ?? notes.md
+
+       commit them, or pass --force to delete them
+```
+
+| Flag | What it does |
+| --- | --- |
+| `-f`, `--force` | Remove even with uncommitted changes |
+| `-d` | Also delete the branch; refuses if it is not merged |
+| `-D` | Also delete the branch, merged or not |
+
+The branch is left alone unless you ask for `-d`/`-D`. `-d` checks that the branch is merged
+into its upstream (or `HEAD`) *before* touching anything, so a refusal leaves the worktree where
+it was and `-D` is still there to retry with.
+
+Being inside a linked worktree is fine. Git points back at the main checkout, so every command
+behaves the same from anywhere in the repo.
 
 ## Configuration
 
