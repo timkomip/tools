@@ -87,7 +87,7 @@ func TestRunRejectsABareBranchName(t *testing.T) {
 	home := testHome(t)
 	repo := initRepo(t, filepath.Join(home, "code", "relay"))
 	t.Chdir(repo)
-	writeFile(t, filepath.Join(home, "c.toml"), "dir = \"~/wt/{repo}/{slug}\"\n")
+	writeFile(t, filepath.Join(home, "c.toml"), "worktrees = \"~/wt/{repo}/{slug}\"\n")
 
 	os.Args = []string{"worktree", "eng/123", "--config=" + filepath.Join(home, "c.toml")}
 	rc := quiet(t, func() int { return capturedRC(t, run) })
@@ -100,7 +100,7 @@ func TestRunDispatch(t *testing.T) {
 	home := testHome(t)
 	repo := initRepo(t, filepath.Join(home, "code", "relay"))
 	t.Chdir(repo)
-	writeFile(t, filepath.Join(home, "c.toml"), "dir = \"~/wt/{repo}/{slug}\"\n")
+	writeFile(t, filepath.Join(home, "c.toml"), "worktrees = \"~/wt/{repo}/{slug}\"\n")
 	cfgArg := "--config=" + filepath.Join(home, "c.toml")
 
 	tests := []struct {

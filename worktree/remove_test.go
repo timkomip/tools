@@ -22,7 +22,7 @@ func removeCfg(t *testing.T) (home, clone string, cfg *Config) {
 	home, _, clone = setupClone(t)
 	t.Chdir(clone)
 	cfg = defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 	return home, clone, cfg
 }
 
@@ -143,7 +143,7 @@ func TestRemoveDeletesBranch(t *testing.T) {
 func TestRemoveByRepoAndBranch(t *testing.T) {
 	home, clone, cfg := removeCfg(t)
 	addWorktree(t, cfg, "feature")
-	cfg.Search = []string{filepath.Dir(clone)}
+	cfg.Repos = []RepoEntry{{Location: filepath.Dir(clone) + "/*"}}
 	t.Chdir(home)
 
 	capture(t, func() {

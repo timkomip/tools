@@ -22,7 +22,7 @@ func TestCreateNewBranch(t *testing.T) {
 	t.Chdir(clone)
 
 	cfg := defaultConfig()
-	cfg.Dir = "~/code/worktrees/{repo}/{slug}"
+	cfg.Worktrees = "~/code/worktrees/{repo}/{slug}"
 	cfg.Copy = []string{"mise.toml"}
 
 	out := capture(t, func() {
@@ -53,15 +53,19 @@ func TestCreateNewBranch(t *testing.T) {
 	}
 }
 
-func TestCreateUsesMatchingRule(t *testing.T) {
+// A [[repos]] block decides where the worktree lands, even when you are standing
+// in the repo and never name it.
+func TestCreateUsesMatchingRepoBlock(t *testing.T) {
 	home, _, clone := setupClone(t)
 	t.Chdir(clone)
 
 	cfg := defaultConfig()
-	cfg.Dir = "~/fallback/{repo}/{slug}"
-	cfg.Rules = []Rule{
-		{Match: "~/code/repos/*", Dir: "~/code/worktrees/{repo}/{slug}"},
-		{Match: "~/code", Dir: "~/wrong/{repo}/{slug}"},
+	cfg.Worktrees = "~/fallback/{repo}/{slug}"
+	cfg.Repos = []RepoEntry{
+		{Location: "~/code/repos/relay",
+			Overrides: Overrides{Worktrees: "~/code/worktrees/{repo}/{slug}"}},
+		{Location: "~/code/repos/*",
+			Overrides: Overrides{Worktrees: "~/wrong/{repo}/{slug}"}},
 	}
 
 	capture(t, func() {
@@ -70,7 +74,111 @@ func TestCreateUsesMatchingRule(t *testing.T) {
 		}
 	})
 	if !isDir(filepath.Join(home, "code/worktrees/relay/feature")) {
-		t.Error("the first matching rule should have decided the location")
+		t.Error("the exact [[repos]] block should have decided the location")
+	}
+}
+
+// A repo no block covers falls back to the globals.
+func TestCreateFallsBackToGlobals(t *testing.T) {
+	home, _, clone := setupClone(t)
+	t.Chdir(clone)
+
+	cfg := defaultConfig()
+	cfg.Worktrees = "~/fallback/{repo}/{slug}"
+	cfg.Repos = []RepoEntry{{Location: "~/elsewhere/*"}}
+
+	capture(t, func() {
+		if rc := DoCreate(cfg, []string{"--no-fetch", "feature"}); rc != 0 {
+			t.Fatalf("exit %d", rc)
+		}
+	})
+	if !isDir(filepath.Join(home, "fallback/relay/feature")) {
+		t.Error("an unconfigured repo should use the globals")
+	}
+}
+
+// The repo named on the command line comes from the config, and brings its own
+// settings with it.
+func TestCreateByConfiguredName(t *testing.T) {
+	home, _, clone := setupClone(t)
+	writeFile(t, filepath.Join(clone, "mise.toml"), "[tools]\n")
+	t.Chdir(mkDir(t, filepath.Join(home, "elsewhere")))
+
+	cfg, err := ParseConfig(`
+worktrees = "~/fallback/{repo}/{slug}"
+
+[[repos]]
+location  = "~/code/repos/*"
+worktrees = "~/code/worktrees/{repo}/{slug}"
+copy      = ["mise.toml"]
+fetch     = false
+`, "/tmp/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, func() {
+		if rc := DoCreate(cfg, []string{"relay", "eng/1/x"}); rc != 0 {
+			t.Fatalf("exit %d", rc)
+		}
+	})
+	dest := filepath.Join(home, "code/worktrees/relay/eng-1-x")
+	if !isDir(dest) {
+		t.Fatalf("worktree not created at %s", dest)
+	}
+	if !lexists(filepath.Join(dest, "mise.toml")) {
+		t.Error("the repos block's copy list was not applied")
+	}
+}
+
+// A name that is not configured is an error, and the message says what is.
+func TestCreateUnknownRepoNameFails(t *testing.T) {
+	home, _, _ := setupClone(t)
+	t.Chdir(mkDir(t, filepath.Join(home, "elsewhere")))
+
+	cfg, err := ParseConfig("[[repos]]\nlocation = \"~/code/repos/*\"\n", "/tmp/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := quiet(t, func() int {
+		return capturedRC(t, func() int { return DoCreate(cfg, []string{"nope", "branch"}) })
+	})
+	if rc == 0 {
+		t.Fatal("an unconfigured repo name should fail")
+	}
+
+	// The repo exists on disk but is not covered by any block: still an error.
+	initRepo(t, filepath.Join(home, "somewhere-else", "orphan"))
+	rc = quiet(t, func() int {
+		return capturedRC(t, func() int { return DoCreate(cfg, []string{"orphan", "branch"}) })
+	})
+	if rc == 0 {
+		t.Error("a repo outside every [[repos]] block should not resolve by name")
+	}
+}
+
+// A [[repos]] name changes what {repo} expands to.
+func TestCreateNamedRepoRenamesTheDir(t *testing.T) {
+	home, _, _ := setupClone(t)
+	t.Chdir(mkDir(t, filepath.Join(home, "elsewhere")))
+
+	cfg, err := ParseConfig(`
+[[repos]]
+name      = "rly"
+location  = "~/code/repos/relay"
+worktrees = "~/wt/{repo}/{slug}"
+fetch     = false
+`, "/tmp/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() {
+		if rc := DoCreate(cfg, []string{"rly", "feature"}); rc != 0 {
+			t.Fatalf("exit %d", rc)
+		}
+	})
+	if !isDir(filepath.Join(home, "wt/rly/feature")) {
+		t.Error("{repo} should expand to the configured name")
 	}
 }
 
@@ -80,7 +188,7 @@ func TestCreateExistingLocalBranch(t *testing.T) {
 	t.Chdir(clone)
 
 	cfg := defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 	capture(t, func() {
 		if rc := DoCreate(cfg, []string{"--no-fetch", "local-only"}); rc != 0 {
 			t.Fatalf("exit %d", rc)
@@ -102,7 +210,7 @@ func TestCreateTracksRemoteBranch(t *testing.T) {
 	t.Chdir(clone)
 
 	cfg := defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 	capture(t, func() {
 		if rc := DoCreate(cfg, []string{"from-origin"}); rc != 0 { // fetch on purpose
 			t.Fatalf("exit %d", rc)
@@ -123,7 +231,7 @@ func TestCreateRefusesDuplicates(t *testing.T) {
 	home, _, clone := setupClone(t)
 	t.Chdir(clone)
 	cfg := defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 
 	capture(t, func() {
 		if rc := DoCreate(cfg, []string{"--no-fetch", "feature"}); rc != 0 {
@@ -153,7 +261,7 @@ func TestCreateRejectsBadInput(t *testing.T) {
 	_, _, clone := setupClone(t)
 	t.Chdir(clone)
 	cfg := defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 
 	tests := []struct {
 		name string
@@ -184,7 +292,7 @@ func TestCreateFromExplicitBase(t *testing.T) {
 	t.Chdir(clone)
 
 	cfg := defaultConfig()
-	cfg.Dir = "~/wt/{repo}/{slug}"
+	cfg.Worktrees = "~/wt/{repo}/{slug}"
 	capture(t, func() {
 		if rc := DoCreate(cfg, []string{"--no-fetch", "--base", "base-branch", "derived"}); rc != 0 {
 			t.Fatalf("exit %d", rc)

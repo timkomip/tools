@@ -9,19 +9,22 @@ import (
 
 const usage = `worktree — create git worktrees in a configured location.
 
-Where a worktree lands comes from the config, not the cwd: a global dir template
-plus per-location rules. Slashes in a branch name become dashes in the directory.
+Where a worktree lands comes from the config, not the cwd: a global template plus
+per-repo blocks. Slashes in a branch name become dashes in the directory.
 
 Usage:
   worktree                              list this repo's worktrees (same as 'list')
   worktree add [options] <branch>       create a worktree for the repo you are in
-  worktree add [options] <repo> <branch>  same, for a repo in one of the search dirs
+  worktree add [options] <repo> <branch>  same, for a repo named in the config
   worktree remove [options] [<repo>] <branch>  remove a worktree
   worktree list [-f] [<repo>]           list a repo's worktrees
   worktree config                       show the resolved config and what applies here
   worktree init [--force]               write a starter config file
 
 Aliases: add/create/new, remove/rm, list/ls.
+
+<repo> is a name from a [[repos]] block — nothing else is searched, so a name that
+is not configured is an error. A path (./x, ~/x, ../x) is taken as written.
 
 On add, if the branch exists (locally or on origin) it is checked out; otherwise a
 new branch is created from the base ref. A branch already checked out somewhere is
@@ -54,26 +57,33 @@ CONFIG
     3. $XDG_CONFIG_HOME/worktree/config.toml  (default ~/.config/worktree/config.toml)
     4. built-in defaults
 
-    dir    = "../worktrees/{repo}/{slug}"
-    base   = "origin/HEAD"
-    copy   = ["mise.toml"]
-    fetch  = true
-    search = ["~/code/some-org/repos"]
+    worktrees = "../worktrees/{repo}/{slug}"
+    base      = "origin/HEAD"
+    copy      = []
+    fetch     = true
 
-    [[rule]]
-    match = "~/code/some-org/repos/*"
-    dir   = "~/code/some-org/worktrees/{repo}/{slug}"
-    copy  = ["mise.toml"]
+    [[repos]]                                  # a whole dir of repos
+    location  = "~/code/some-org/repos/*"
+    worktrees = "~/code/some-org/worktrees/{repo}/{slug}"
+    copy      = ["mise.toml"]
 
-  dir     where worktrees go. Placeholders: {repo} {branch} {slug} {repo_root}
-          {parent}. A relative path resolves from the repo root.
-  base    base ref for a new branch. origin/HEAD means origin's default branch.
-  copy    local-only files copied from the main checkout into a new worktree.
-  fetch   fetch origin before creating.
-  search  dirs scanned (one level) so <repo> works from anywhere.
-  rule    per-location overrides. match is a path prefix or glob (* within a
-          segment, ** across them); a relative pattern matches any tail of the
-          path. First match wins; unset keys fall back to the globals.
+    [[repos]]                                  # one repo, its own settings
+    name      = "relay"
+    location  = "~/code/some-org/repos/fluent-relay"
+
+  worktrees  where worktrees go. Placeholders: {repo} {branch} {slug} {repo_root}
+             {parent}. A relative path resolves from the repo root.
+  base       base ref for a new branch. origin/HEAD means origin's default branch.
+  copy       local-only files copied from the main checkout into a new worktree.
+  fetch      fetch origin before creating.
+  repos      the names 'worktree add <repo> <branch>' accepts, and the settings
+             each one wants. location is one repo, or a glob covering a dir of
+             them (* within a segment, ** across them), each named after its own
+             directory. name renames a single repo. A block may also set
+             worktrees, base, copy and fetch, which beat the globals.
+
+  A repo no [[repos]] block covers still works from inside it — it just gets the
+  globals. Only 'worktree add <repo> <branch>' needs the name to be configured.
 
   ` + "`worktree init`" + ` writes a starter config you can edit.
 `

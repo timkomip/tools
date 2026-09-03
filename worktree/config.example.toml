@@ -1,23 +1,26 @@
 # worktree config — see the README for every key.
-# These globals apply to any repo no [[rule]] matches.
+# These globals apply to any repo no [[repos]] block covers.
 
 # Where worktrees go. Placeholders: {repo} {branch} {slug} {repo_root} {parent}
 # A relative path resolves from the repo root.
-dir   = "../worktrees/{repo}/{slug}"
-base  = "origin/HEAD"   # base ref for a new branch; origin/HEAD = origin's default
-copy  = []              # local-only files copied into each new worktree
-fetch = true            # fetch origin before creating
+worktrees = "../worktrees/{repo}/{slug}"
+base      = "origin/HEAD"   # base ref for a new branch; origin/HEAD = origin's default
+copy      = []              # local-only files copied into each new worktree
+fetch     = true            # fetch origin before creating
 
-# Dirs scanned (one level) so `worktree <repo> <branch>` works from anywhere.
-search = ["~/code/example-org/repos", "~/code/timkomip", "~/code/spikes"]
+# The repos `worktree add <repo> <branch>` accepts. A location with a * covers
+# every repo in that dir, each named after its own directory.
+[[repos]]
+location  = "~/code/example-org/repos/*"
+worktrees = "~/code/example-org/worktrees/{repo}/{slug}"
+copy      = ["mise.toml"]
 
-# Per-location overrides. The first rule whose match hits the repo path wins;
-# keys it leaves out fall back to the globals above.
-[[rule]]
-match = "~/code/example-org/repos/*"
-dir   = "~/code/example-org/worktrees/{repo}/{slug}"
-copy  = ["mise.toml"]
+[[repos]]
+location  = "~/code/timkomip/*"
 
-[[rule]]
-match = "~/code/github/*/*"          # org checkouts: keep worktrees out of the tree
-dir   = "~/worktrees/{repo}/{slug}"
+# One repo with its own settings. name is optional — without it the repo is
+# called after its directory. With it, {repo} expands to the name.
+[[repos]]
+name      = "relay"
+location  = "~/code/example-org/repos/fluent-relay"
+copy      = ["mise.toml", ".env.local"]

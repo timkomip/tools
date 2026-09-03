@@ -12,9 +12,9 @@ import (
 
 // Defaults. Override them in the config file, not here.
 var (
-	// Where worktrees go when no rule matches: a worktrees/ dir beside the
+	// Where worktrees go when nothing else applies: a worktrees/ dir beside the
 	// checkout. Relative templates resolve from the repo root.
-	defaultDir = "../worktrees/{repo}/{slug}"
+	defaultWorktrees = "../worktrees/{repo}/{slug}"
 
 	// Base ref for a brand-new branch. origin/HEAD means "whatever origin calls
 	// its default branch", worked out per repo.
@@ -30,76 +30,184 @@ const (
 	configSubdir = "worktree"
 	configName   = "config.toml"
 	configEnv    = "WORKTREE_CONFIG"
+
+	// maxGlobDepth bounds how far a ** descends, so a stray pattern cannot crawl
+	// the whole disk.
+	maxGlobDepth = 8
 )
 
-// templateVars are the placeholders a dir template may use.
+// templateVars are the placeholders a worktrees template may use.
 var templateVars = []string{"repo", "branch", "slug", "repo_root", "parent"}
 
-// Rule overrides the globals for repos whose path matches. Unset keys fall
-// through to the globals; the first matching rule wins.
-type Rule struct {
-	Match string
-	Dir   string
-	Base  string
-	Copy  []string
-	Fetch *bool
+// Overrides are the settings a [[repos]] or [[rules]] block may replace. An
+// unset key falls through to the layer below.
+type Overrides struct {
+	Worktrees string
+	Base      string
+	Copy      []string
+	Fetch     *bool
 }
 
-// Settings is what actually applies to one repo: the globals with the first
-// matching rule layered on top.
+// RepoEntry is one [[repos]] block: the registry of names `worktree add <repo>
+// <branch>` accepts, plus any settings that repo wants for itself.
+//
+// Location is either an exact path — one repo, named by Name or by the
+// directory — or a glob, which registers every repo it matches under its own
+// directory name.
+type RepoEntry struct {
+	Name     string
+	Location string
+	Overrides
+}
+
+// Glob reports whether this entry stands for a directory of repos.
+func (r RepoEntry) Glob() bool { return hasGlobMeta(r.Location) }
+
+// Matches reports whether a main checkout is the repo this entry describes. An
+// exact location has to be that very directory; a glob matches segment by
+// segment, so ".../repos/*" covers the repos and not what is inside them.
+func (r RepoEntry) Matches(root string) bool {
+	if r.Glob() {
+		return matchPath(r.Location, root)
+	}
+	return realPath(expandPath(r.Location)) == realPath(root)
+}
+
+// Settings is what actually applies to one repo: the globals, with the repo's
+// own [[repos]] block layered on top.
 type Settings struct {
-	Dir   string
-	Base  string
-	Copy  []string
-	Fetch bool
-	Rule  string // match pattern of the rule that applied; empty means globals
+	Worktrees string
+	Base      string
+	Copy      []string
+	Fetch     bool
+	Repo      string // location of the [[repos]] block that applied, if any
 }
 
 // Config is the resolved configuration.
 type Config struct {
-	Dir    string
-	Base   string
-	Copy   []string
-	Fetch  bool
-	Search []string // dirs scanned so `worktree <repo> <branch>` works anywhere
-	Rules  []Rule
-	Source string // where this came from, for `worktree config`
+	Worktrees string
+	Base      string
+	Copy      []string
+	Fetch     bool
+	Repos     []RepoEntry
+	Source    string // where this came from, for `worktree config`
 }
 
-// For layers the first matching rule over the globals.
+// For layers the repo's own block over the globals. A repo no block covers gets
+// the globals as they are.
 func (c *Config) For(repoRoot string) Settings {
-	s := Settings{Dir: c.Dir, Base: c.Base, Copy: c.Copy, Fetch: c.Fetch}
-	for _, r := range c.Rules {
-		if !matchPath(r.Match, repoRoot) {
-			continue
-		}
-		s.Rule = r.Match
-		if r.Dir != "" {
-			s.Dir = r.Dir
-		}
-		if r.Base != "" {
-			s.Base = r.Base
-		}
-		if r.Copy != nil {
-			s.Copy = r.Copy
-		}
-		if r.Fetch != nil {
-			s.Fetch = *r.Fetch
-		}
-		break
+	s := Settings{Worktrees: c.Worktrees, Base: c.Base, Copy: c.Copy, Fetch: c.Fetch}
+	if e := c.RepoAt(repoRoot); e != nil {
+		s.Repo = e.Location
+		s.apply(e.Overrides)
 	}
 	return s
+}
+
+func (s *Settings) apply(o Overrides) {
+	if o.Worktrees != "" {
+		s.Worktrees = o.Worktrees
+	}
+	if o.Base != "" {
+		s.Base = o.Base
+	}
+	if o.Copy != nil {
+		s.Copy = o.Copy
+	}
+	if o.Fetch != nil {
+		s.Fetch = *o.Fetch
+	}
+}
+
+// RepoAt finds the [[repos]] block describing a checkout. Exact locations are
+// tried before globs, so a block written for one repo beats the block that
+// covers its whole directory.
+func (c *Config) RepoAt(root string) *RepoEntry {
+	for _, glob := range []bool{false, true} {
+		for i := range c.Repos {
+			if c.Repos[i].Glob() == glob && c.Repos[i].Matches(root) {
+				return &c.Repos[i]
+			}
+		}
+	}
+	return nil
+}
+
+// RepoNamed resolves a name typed on the command line. Nothing outside the
+// config is consulted: an explicit block wins, then the directory name of an
+// exact location, then the directories a glob location expands to.
+func (c *Config) RepoNamed(name string) (*RepoEntry, string, bool) {
+	for i := range c.Repos {
+		if c.Repos[i].Name == name && isGitRepo(expandPath(c.Repos[i].Location)) {
+			return &c.Repos[i], expandPath(c.Repos[i].Location), true
+		}
+	}
+	for i := range c.Repos {
+		e := &c.Repos[i]
+		if e.Glob() || e.Name != "" {
+			continue
+		}
+		path := expandPath(e.Location)
+		if filepath.Base(path) == name && isGitRepo(path) {
+			return e, path, true
+		}
+	}
+	for i := range c.Repos {
+		e := &c.Repos[i]
+		if !e.Glob() {
+			continue
+		}
+		for _, path := range expandGlobDirs(e.Location) {
+			if filepath.Base(path) == name && isGitRepo(path) {
+				return e, path, true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+// RepoNames lists every name the config accepts, for the "no such repo" hint.
+func (c *Config) RepoNames() []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for _, e := range c.Repos {
+		if e.Glob() {
+			for _, path := range expandGlobDirs(e.Location) {
+				if isGitRepo(path) {
+					add(filepath.Base(path))
+				}
+			}
+			continue
+		}
+		path := expandPath(e.Location)
+		if !isGitRepo(path) {
+			continue
+		}
+		if e.Name != "" {
+			add(e.Name)
+		} else {
+			add(filepath.Base(path))
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (c *Config) fromDefaults() bool { return strings.HasPrefix(c.Source, "built-in") }
 
 func defaultConfig() *Config {
 	return &Config{
-		Dir:    defaultDir,
-		Base:   defaultBase,
-		Copy:   defaultCopy,
-		Fetch:  defaultFetch,
-		Source: "built-in defaults (no config file)",
+		Worktrees: defaultWorktrees,
+		Base:      defaultBase,
+		Copy:      defaultCopy,
+		Fetch:     defaultFetch,
+		Source:    "built-in defaults (no config file)",
 	}
 }
 
@@ -175,12 +283,11 @@ func expandTemplate(tmpl string, vars map[string]string) (string, error) {
 // hasGlobMeta reports whether a pattern is a glob rather than a plain path.
 func hasGlobMeta(p string) bool { return strings.ContainsAny(p, "*?[") }
 
-// matchPath reports whether a rule's pattern covers a repo path.
-//
-// A pattern with no glob characters matches that directory and everything under
-// it. Otherwise it matches segment by segment, where * stays inside one segment
-// and ** spans any number. A relative pattern may match any tail of the path, so
-// "example-org/repos/*" works without spelling out the home dir.
+// matchPath reports whether a glob location covers a repo path. It matches
+// segment by segment, where * stays inside one segment and ** spans any number,
+// so ".../repos/*" covers the repos and not what is inside them. A relative
+// pattern may match any tail of the path, so "example-org/repos/*" works without
+// spelling out the home dir.
 func matchPath(pattern, path string) bool {
 	pat := strings.TrimSpace(expandTilde(pattern))
 	if pat == "" || path == "" {
@@ -225,6 +332,89 @@ func matchSegs(pat, path []string) bool {
 		return false
 	}
 	return matchSegs(pat[1:], path[1:])
+}
+
+// expandGlobDirs lists the directories a glob location matches. Only what the
+// pattern names is read: this is the one place the tool touches the filesystem
+// looking for repos, and the config decides where it looks.
+func expandGlobDirs(pattern string) []string {
+	pat := filepath.Clean(expandPath(pattern))
+	segs := strings.Split(pat, string(os.PathSeparator))
+	start := string(os.PathSeparator)
+	if segs[0] == "" {
+		segs = segs[1:]
+	} else {
+		start = "" // no leading separator: a relative pattern we could not absolutize
+	}
+	found := map[string]bool{}
+	walkGlob(start, segs, 0, found)
+	if len(found) == 0 {
+		return nil
+	}
+
+	out := make([]string, 0, len(found))
+	for p := range found {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// walkGlob matches one pattern segment at a time. Only ** recursion counts
+// against the depth budget: every other segment is bounded by the pattern.
+func walkGlob(dir string, segs []string, depth int, found map[string]bool) {
+	if len(segs) == 0 {
+		if isDir(dir) {
+			found[dir] = true
+		}
+		return
+	}
+	seg, rest := segs[0], segs[1:]
+	switch {
+	case seg == "**":
+		walkGlob(dir, rest, depth, found) // ** also matches nothing
+		if depth >= maxGlobDepth {
+			return
+		}
+		for _, name := range subdirs(dir) {
+			walkGlob(filepath.Join(dir, name), segs, depth+1, found)
+		}
+	case !hasGlobMeta(seg):
+		walkGlob(filepath.Join(dir, seg), rest, depth, found)
+	default:
+		for _, name := range subdirs(dir) {
+			if ok, err := filepath.Match(seg, name); err == nil && ok {
+				walkGlob(filepath.Join(dir, name), rest, depth, found)
+			}
+		}
+	}
+}
+
+// subdirs lists a directory's subdirectories, skipping dotfiles — no config
+// points a glob at ~/.cache, and skipping them keeps a ** walk cheap.
+func subdirs(dir string) []string {
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if e.IsDir() {
+			names = append(names, e.Name())
+			continue
+		}
+		// A symlinked repo dir is still a repo dir.
+		if e.Type()&os.ModeSymlink != 0 && isDir(filepath.Join(dir, e.Name())) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 // ---------------------------------------------------------------------------
@@ -287,21 +477,29 @@ func loadConfigFile(path string) (*Config, error) {
 	return cfg, nil
 }
 
-type tomlRule struct {
-	Match string   `toml:"match"`
-	Dir   string   `toml:"dir"`
-	Base  string   `toml:"base"`
-	Copy  []string `toml:"copy"`
-	Fetch *bool    `toml:"fetch"`
+type tomlOverrides struct {
+	Worktrees string   `toml:"worktrees"`
+	Base      string   `toml:"base"`
+	Copy      []string `toml:"copy"`
+	Fetch     *bool    `toml:"fetch"`
+}
+
+func (o tomlOverrides) overrides() Overrides {
+	return Overrides{Worktrees: o.Worktrees, Base: o.Base, Copy: o.Copy, Fetch: o.Fetch}
+}
+
+type tomlRepo struct {
+	Name     string `toml:"name"`
+	Location string `toml:"location"`
+	tomlOverrides
 }
 
 type tomlFile struct {
-	Dir    string     `toml:"dir"`
-	Base   string     `toml:"base"`
-	Copy   []string   `toml:"copy"`
-	Fetch  *bool      `toml:"fetch"`
-	Search []string   `toml:"search"`
-	Rules  []tomlRule `toml:"rule"`
+	Worktrees string     `toml:"worktrees"`
+	Base      string     `toml:"base"`
+	Copy      []string   `toml:"copy"`
+	Fetch     *bool      `toml:"fetch"`
+	Repos     []tomlRepo `toml:"repos"`
 }
 
 // ParseConfig decodes and validates a config file. path is only used in messages.
@@ -319,13 +517,14 @@ func ParseConfig(data, path string) (*Config, error) {
 			keys = append(keys, k.String())
 		}
 		sort.Strings(keys)
-		return nil, fmt.Errorf("%s: unknown key(s): %s", where, strings.Join(keys, ", "))
+		return nil, fmt.Errorf("%s: unknown key(s): %s%s", where,
+			strings.Join(keys, ", "), renameHint(keys))
 	}
 
 	cfg := defaultConfig()
 	cfg.Source = where
-	if f.Dir != "" {
-		cfg.Dir = f.Dir
+	if f.Worktrees != "" {
+		cfg.Worktrees = f.Worktrees
 	}
 	if f.Base != "" {
 		cfg.Base = f.Base
@@ -336,23 +535,76 @@ func ParseConfig(data, path string) (*Config, error) {
 	if f.Fetch != nil {
 		cfg.Fetch = *f.Fetch
 	}
-	cfg.Search = f.Search
 
-	if err := checkTemplate(where, "dir", cfg.Dir); err != nil {
+	if err := checkTemplate(where, "worktrees", cfg.Worktrees); err != nil {
 		return nil, err
 	}
-	for i, r := range f.Rules {
-		if strings.TrimSpace(r.Match) == "" {
-			return nil, fmt.Errorf("%s: [[rule]] #%d needs a match pattern", where, i+1)
+
+	seen := map[string]string{} // name -> location, for the duplicate check
+	for i, r := range f.Repos {
+		if strings.TrimSpace(r.Location) == "" {
+			return nil, fmt.Errorf("%s: [[repos]] #%d needs a location", where, i+1)
 		}
-		if err := checkTemplate(where, fmt.Sprintf("rule %q dir", r.Match), r.Dir); err != nil {
+		if r.Name != "" && hasGlobMeta(r.Location) {
+			return nil, fmt.Errorf("%s: [[repos]] %q: a glob location matches many repos, "+
+				"so it cannot have one name — drop name, or point location at one repo",
+				where, r.Name)
+		}
+		name := r.Name
+		if name == "" && !hasGlobMeta(r.Location) {
+			name = filepath.Base(expandPath(r.Location))
+		}
+		if name != "" {
+			if prev, dup := seen[name]; dup {
+				return nil, fmt.Errorf("%s: two [[repos]] blocks are both named %q (%s and %s)",
+					where, name, prev, r.Location)
+			}
+			seen[name] = r.Location
+		}
+		label := fmt.Sprintf("repos %q worktrees", r.Location)
+		if err := checkTemplate(where, label, r.Worktrees); err != nil {
 			return nil, err
 		}
-		cfg.Rules = append(cfg.Rules, Rule{
-			Match: r.Match, Dir: r.Dir, Base: r.Base, Copy: r.Copy, Fetch: r.Fetch,
+		cfg.Repos = append(cfg.Repos, RepoEntry{
+			Name: r.Name, Location: r.Location, Overrides: r.overrides(),
 		})
 	}
+
 	return cfg, nil
+}
+
+// renameHint names the keys this config format used to have, since an old file
+// otherwise fails with nothing but "unknown key".
+func renameHint(keys []string) string {
+	var hints []string
+	for _, k := range keys {
+		switch {
+		case k == "dir" || strings.HasSuffix(k, ".dir"):
+			hints = append(hints, "dir is now worktrees")
+		case k == "search":
+			hints = append(hints, "search is now a [[repos]] block with a glob location")
+		case k == "rule" || strings.HasPrefix(k, "rule.") ||
+			k == "rules" || strings.HasPrefix(k, "rules."):
+			hints = append(hints, "[[rule]] is now [[repos]], with a location instead of a match")
+		}
+	}
+	if len(hints) == 0 {
+		return ""
+	}
+	sort.Strings(hints)
+	return "\n       " + strings.Join(dedupe(hints), "\n       ")
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // checkTemplate catches typo'd placeholders at load time, not on the first use.

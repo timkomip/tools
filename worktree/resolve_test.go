@@ -53,14 +53,18 @@ func TestResolveRepoNotAGitDir(t *testing.T) {
 	}
 }
 
-func TestResolveRepoFromSearchDirs(t *testing.T) {
+// A name resolves through the config only — the filesystem is not searched.
+func TestResolveRepoByName(t *testing.T) {
 	home := testHome(t)
 	initRepo(t, filepath.Join(home, "code", "org", "relay"))
 	mkDir(t, filepath.Join(home, "code", "org", "not-a-repo"))
+	initRepo(t, filepath.Join(home, "code", "unlisted"))
 	t.Chdir(home)
 
-	cfg := defaultConfig()
-	cfg.Search = []string{"~/code/org"}
+	cfg, err := ParseConfig("[[repos]]\nlocation = \"~/code/org/*\"\n", "/tmp/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := ResolveRepo(cfg, "relay")
 	if err != nil {
@@ -69,14 +73,13 @@ func TestResolveRepoFromSearchDirs(t *testing.T) {
 	if got.Name != "relay" {
 		t.Errorf("name = %q", got.Name)
 	}
-	if _, err := ResolveRepo(cfg, "not-a-repo"); err == nil {
-		t.Error("a plain directory should not resolve as a repo")
+	for _, arg := range []string{"not-a-repo", "nope", "unlisted"} {
+		if _, err := ResolveRepo(cfg, arg); err == nil {
+			t.Errorf("%q should not resolve by name", arg)
+		}
 	}
-	if _, err := ResolveRepo(cfg, "nope"); err == nil {
-		t.Error("expected an error for an unknown repo")
-	}
-	if repos := knownRepos(cfg); len(repos) != 1 || repos[0] != "relay" {
-		t.Errorf("knownRepos = %v, want [relay]", repos)
+	if names := cfg.RepoNames(); len(names) != 1 || names[0] != "relay" {
+		t.Errorf("RepoNames() = %v, want [relay]", names)
 	}
 }
 
@@ -134,7 +137,7 @@ func TestDestFor(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := DestFor(Settings{Dir: tc.dir}, repo, tc.branch)
+			got, err := DestFor(Settings{Worktrees: tc.dir}, repo, tc.branch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +147,7 @@ func TestDestFor(t *testing.T) {
 		})
 	}
 
-	if _, err := DestFor(Settings{Dir: "{nope}"}, repo, "x"); err == nil {
+	if _, err := DestFor(Settings{Worktrees: "{nope}"}, repo, "x"); err == nil {
 		t.Error("expected an error for an unknown placeholder")
 	}
 }
@@ -166,12 +169,16 @@ func TestCopyPath(t *testing.T) {
 	}
 }
 
-func TestKnownReposIgnoresMissingSearchDirs(t *testing.T) {
+// A glob pointing at a directory that is not there is empty, not an error.
+func TestRepoNamesIgnoresMissingDirs(t *testing.T) {
 	home := testHome(t)
-	cfg := defaultConfig()
-	cfg.Search = []string{filepath.Join(home, "gone")}
-	if repos := knownRepos(cfg); len(repos) != 0 {
-		t.Errorf("knownRepos = %v, want none", repos)
+	cfg, err := ParseConfig("[[repos]]\nlocation = \""+filepath.Join(home, "gone")+"/*\"\n",
+		"/tmp/config.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := cfg.RepoNames(); len(names) != 0 {
+		t.Errorf("RepoNames() = %v, want none", names)
 	}
 	if _, err := ResolveRepo(cfg, "x"); err == nil || !strings.Contains(err.Error(), "no such repo") {
 		t.Errorf("err = %v", err)

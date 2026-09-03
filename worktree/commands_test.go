@@ -29,7 +29,7 @@ func TestDoInitWritesAValidConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the file it wrote does not parse: %v", err)
 	}
-	if cfg.Dir != defaultDir || cfg.Base != defaultBase {
+	if cfg.Worktrees != defaultWorktrees || cfg.Base != defaultBase {
 		t.Errorf("written config does not match the defaults: %+v", cfg)
 	}
 
@@ -65,17 +65,17 @@ func TestDoInitSeedsFromTheCurrentRepo(t *testing.T) {
 func TestDoConfigShowsWhatApplies(t *testing.T) {
 	home := testHome(t)
 	repo := initRepo(t, filepath.Join(home, "code", "repos", "relay"))
+	initRepo(t, filepath.Join(home, "code", "repos", "api"))
 	t.Chdir(repo)
 
 	cfg, err := ParseConfig(`
-dir  = "~/fallback/{repo}/{slug}"
-base = "origin/HEAD"
-search = ["~/code/repos"]
+worktrees = "~/fallback/{repo}/{slug}"
+base      = "origin/HEAD"
 
-[[rule]]
-match = "~/code/repos/*"
-dir   = "~/code/worktrees/{repo}/{slug}"
-copy  = ["mise.toml"]
+[[repos]]
+location  = "~/code/repos/*"
+worktrees = "~/code/worktrees/{repo}/{slug}"
+copy      = ["mise.toml"]
 `, filepath.Join(home, ".config/worktree/config.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,12 +87,27 @@ copy  = ["mise.toml"]
 		}
 	})
 	for _, want := range []string{
-		"CONFIG", "~/fallback/{repo}/{slug}", "first match wins", "~/code/repos/*",
+		"CONFIG", "~/fallback/{repo}/{slug}", "~/code/repos/*",
+		"api relay", // the glob says which repos it actually registers
 		"HERE", "~/code/repos/relay", "~/code/worktrees/relay/{slug}", "mise.toml",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("config output is missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// With no [[repos]] blocks, `config` should say name lookup is not available.
+func TestDoConfigWithoutRepos(t *testing.T) {
+	home := testHome(t)
+	t.Chdir(initRepo(t, filepath.Join(home, "code", "solo")))
+
+	out := capture(t, func() { DoConfig(defaultConfig()) })
+	if !strings.Contains(out, "has nothing to look up") {
+		t.Errorf("expected the empty-registry note:\n%s", out)
+	}
+	if !strings.Contains(out, "globals") {
+		t.Errorf("an unmatched repo should say it fell back to the globals:\n%s", out)
 	}
 }
 

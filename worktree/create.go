@@ -195,21 +195,30 @@ func fail(headline string, detail ...string) int {
 }
 
 // failResolve explains a repo lookup failure in terms of what the user typed.
+// A name only ever comes from the config, so a miss is a config question.
 func failResolve(cfg *Config, arg string, err error) int {
 	if arg == "" {
 		return fail(err.Error(),
 			"cwd: "+tildePath(mustCwd()),
 			"hint: pass the repo explicitly — worktree add <repo> <branch>")
 	}
-	if repos := knownRepos(cfg); len(repos) > 0 {
-		return fail(err.Error(), "known repos:", "  "+strings.Join(repos, "\n  "))
+	if looksLikePath(arg) {
+		return fail(err.Error())
 	}
-	if len(cfg.Search) == 0 {
+	if names := cfg.RepoNames(); len(names) > 0 {
+		return fail(err.Error(), "configured repos:", "  "+strings.Join(names, "\n  "))
+	}
+	if len(cfg.Repos) == 0 {
 		return fail(err.Error(),
-			"no search dirs configured — add them to "+cfg.Source,
+			"no [[repos]] blocks in "+cfg.Source,
+			"add one:",
+			"  [[repos]]",
+			"  location = \"~/code/some-org/repos/*\"",
 			"or pass a path: worktree add ../other-repo <branch>")
 	}
-	return fail(err.Error(), "searched: "+strings.Join(cfg.Search, ", "))
+	return fail(err.Error(),
+		"the [[repos]] blocks in "+cfg.Source+" match no repo by that name",
+		"check them with: worktree config")
 }
 
 func mustCwd() string {
