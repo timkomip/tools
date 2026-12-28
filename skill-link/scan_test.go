@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -149,5 +151,68 @@ func TestMarkDivergenceAndDuplicates(t *testing.T) {
 	}
 	if _, ok := dupes["alpha"]; !ok {
 		t.Error("alpha's two identical copies (agents, codex) should be listed")
+	}
+}
+
+func TestGroupMark(t *testing.T) {
+	tests := []struct {
+		i    int
+		want string
+	}{
+		{0, "a"}, {6, "g"}, {7, "h"}, {25, "z"},
+		{26, "aa"}, {27, "ab"}, {51, "az"}, {52, "ba"},
+		{701, "zz"}, {702, "aaa"},
+	}
+	for _, tc := range tests {
+		if got := groupMark(tc.i); got != tc.want {
+			t.Errorf("groupMark(%d) = %q, want %q", tc.i, got, tc.want)
+		}
+	}
+}
+
+// More distinct copies than the seven letters the marks were once limited to.
+func TestMarkDivergenceManyCopies(t *testing.T) {
+	for _, tc := range []struct {
+		copies int
+		last   string
+	}{{8, "h"}, {30, "ad"}} {
+		t.Run(fmt.Sprint(tc.copies), func(t *testing.T) {
+			home := testHome(t)
+			var labels []string
+			for i := 1; i <= tc.copies; i++ {
+				labels = append(labels, fmt.Sprintf("r%d", i))
+			}
+			cfg := testConfig(t, home, labels...)
+			for i, r := range cfg.Roots {
+				mkSkill(t, r.Path, "s", fmt.Sprint(i))
+			}
+
+			sc := ScanRoots(cfg, false)
+			diverged := MarkDivergence(cfg, sc)
+
+			marks := map[string]bool{}
+			for _, e := range sc.Skills["s"] {
+				marks[e.Mark] = true
+			}
+			if len(marks) != tc.copies || marks[""] {
+				t.Errorf("marks = %v, want %d distinct non-empty marks", marks, tc.copies)
+			}
+			if got := sc.Skills["s"][labels[tc.copies-1]].Mark; got != tc.last {
+				t.Errorf("last mark = %q, want %q", got, tc.last)
+			}
+			out := capture(t, func() { PrintReport(cfg, sc, diverged, "") })
+			if want := "●" + tc.last; !strings.Contains(out, want) {
+				t.Errorf("report is missing %q\n%s", want, out)
+			}
+
+			// The recovery command has to work in this state too.
+			symlinkBroken(t, cfg.Roots[0].Path, cfg.Roots[1].Path, "ghost")
+			if rc := capture2(t, func() int { return DoList(cfg, []string{"--prune"}) }); rc != 0 {
+				t.Errorf("--prune rc = %d, want 0", rc)
+			}
+			if isSymlink(t, filepath.Join(cfg.Roots[1].Path, "ghost")) {
+				t.Error("--prune left the broken link behind")
+			}
+		})
 	}
 }
