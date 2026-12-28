@@ -169,15 +169,13 @@ func configCandidates(explicit string) []candidate {
 	if env := os.Getenv(configEnv); env != "" {
 		return []candidate{{expandPath(env), true}}
 	}
-	var out []candidate
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		out = append(out, candidate{expandPath(filepath.Join(xdg, configSubdir, configName)), false})
+	// Per the XDG spec, a set $XDG_CONFIG_HOME replaces ~/.config, and a relative
+	// one is ignored.
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		dir = "~/.config"
 	}
-	home := expandPath(filepath.Join("~/.config", configSubdir, configName))
-	if len(out) == 0 || out[0].path != home {
-		out = append(out, candidate{home, false})
-	}
-	return out
+	return []candidate{{expandPath(filepath.Join(dir, configSubdir, configName)), false}}
 }
 
 func defaultConfigPath() string { return configCandidates("")[0].path }

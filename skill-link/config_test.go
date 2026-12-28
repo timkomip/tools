@@ -319,6 +319,43 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		}
 	})
 
+	t.Run("a set XDG_CONFIG_HOME replaces ~/.config, as init does", func(t *testing.T) {
+		home := testHome(t)
+		mkDir(t, filepath.Join(home, ".claude"))
+		xdg := filepath.Join(home, "xdg")
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		writeFile(t, filepath.Join(home, ".config", configSubdir, configName), "[roots]\nfromhome = \"~/.claude\"\n")
+
+		cfg, err := LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.fromDefaults() {
+			t.Errorf("source = %q, want the built-in defaults", cfg.Source)
+		}
+
+		if rc := capture2(t, func() int { return DoInit("", nil) }); rc != 0 {
+			t.Fatalf("init rc = %d", rc)
+		}
+		cfg, err = LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "~/xdg/skill-link/config.toml"; cfg.Source != want {
+			t.Errorf("source = %q, want the file init wrote, %q", cfg.Source, want)
+		}
+	})
+
+	t.Run("a relative XDG_CONFIG_HOME is ignored", func(t *testing.T) {
+		home := testHome(t)
+		t.Chdir(home)
+		t.Setenv("XDG_CONFIG_HOME", "xdg")
+		want := filepath.Join(home, ".config", configSubdir, configName)
+		if got := defaultConfigPath(); got != want {
+			t.Errorf("defaultConfigPath() = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("falls through to ~/.config then to the defaults", func(t *testing.T) {
 		home := testHome(t)
 		mkDir(t, filepath.Join(home, ".claude"))

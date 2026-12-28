@@ -36,7 +36,8 @@ CONFIG
   TOML. The first of these that exists wins:
     1. --config PATH
     2. $SKILL_LINK_CONFIG
-    3. $XDG_CONFIG_HOME/skill-link/config.toml  (default ~/.config/skill-link/config.toml)
+    3. $XDG_CONFIG_HOME/skill-link/config.toml, or ~/.config/skill-link/config.toml
+       when XDG_CONFIG_HOME is unset or relative (only one of the two is checked)
     4. built-in defaults — ~/.agents, ~/.claude, ~/.codex, whichever exist
 
     store = "agents"
