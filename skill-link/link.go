@@ -257,7 +257,7 @@ func DoLink(cfg *Config, args []string) int {
 	names, destArgs, err := splitArgs(cfg, args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, "usage: skill-link link [--force] <skill>... <dest>...")
+		fmt.Fprint(os.Stderr, linkUsage)
 		return 2
 	}
 
@@ -376,7 +376,7 @@ func DoUnlink(cfg *Config, args []string) int {
 	names, destArgs, err := splitArgs(cfg, args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, "usage: skill-link unlink <skill>... <dest>...")
+		fmt.Fprint(os.Stderr, unlinkUsage)
 		return 2
 	}
 

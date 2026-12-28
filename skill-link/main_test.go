@@ -106,3 +106,27 @@ func TestUnknownOption(t *testing.T) {
 		t.Errorf("rc = %d, stderr = %q", rc, stderr)
 	}
 }
+
+func TestHelpAnywhere(t *testing.T) {
+	testHome(t) // no agent dirs: help must not need a config
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"link", "--help"}, "usage: skill-link link [--force] <skill>... <dest>..."},
+		{[]string{"link", "commit", "claude", "-h"}, "usage: skill-link link [--force] <skill>... <dest>..."},
+		{[]string{"unlink", "--help"}, "usage: skill-link unlink <skill>... <dest>..."},
+		{[]string{"list", "-h"}, "usage: skill-link list"},
+		{[]string{"--diff", "--help"}, "usage: skill-link list"},
+		{[]string{"init", "--help"}, "usage: skill-link init [--force]"},
+		{[]string{"config", "--help"}, "usage: skill-link config"},
+		{[]string{"--help"}, "Usage:\n  skill-link "},
+		{[]string{"help"}, "Usage:\n  skill-link "},
+	}
+	for _, tc := range tests {
+		stdout, stderr, rc := runMain(t, tc.args...)
+		if rc != 0 || stderr != "" || !strings.Contains(stdout, tc.want) {
+			t.Errorf("%v: rc = %d, stderr = %q, stdout = %q; want %q on stdout", tc.args, rc, stderr, stdout, tc.want)
+		}
+	}
+}

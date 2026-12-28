@@ -25,21 +25,8 @@ Usage:
                                           overwrites an existing one
   skill-link config                       show the resolved config and where it came from
 
-A dest is either a root label from the table (claude, codex, ...) or a path — an
-agent config dir (~/.claude) or a skills dir itself (~/.claude/skills). Skills come
-first and dests last: the first argument is always a skill, even when a root has the
-same name.
-
-List flags:
-  --diffs             only skills whose copies differ
-  --unique            only skills that live in a single root
-  --diff NAME [A B]   unified diff of NAME between two roots; with only A, between
-                      the store copy and A. Exits like diff(1): 0 identical,
-                      1 different, 2 trouble
-  --prune             delete broken symlinks
-  --check             exit 1 if any link is broken or any copies differ; goes with
-                      the plain report, --diffs or --unique
-
+` + destHelp + `
+` + listFlagsHelp + `
 Global flags (accepted anywhere on the line):
   --config PATH       config file to use
   --all               include dot-entries (.system, etc.)
@@ -75,6 +62,50 @@ CONFIG
 
   ` + "`skill-link init`" + ` writes the defaults out as a config file you can edit.
 `
+
+const destHelp = `A dest is either a root label from the table (claude, codex, ...) or a path — an
+agent config dir (~/.claude) or a skills dir itself (~/.claude/skills). Skills come
+first and dests last: the first argument is always a skill, even when a root has the
+same name.
+`
+
+const listFlagsHelp = `List flags:
+  --diffs             only skills whose copies differ
+  --unique            only skills that live in a single root
+  --diff NAME [A B]   unified diff of NAME between two roots; with only A, between
+                      the store copy and A. Exits like diff(1): 0 identical,
+                      1 different, 2 trouble
+  --prune             delete broken symlinks
+  --check             exit 1 if any link is broken or any copies differ; goes with
+                      the plain report, --diffs or --unique
+`
+
+const (
+	linkUsage   = "usage: skill-link link [--force] <skill>... <dest>...\n"
+	unlinkUsage = "usage: skill-link unlink <skill>... <dest>...\n"
+)
+
+// commandHelp is what `skill-link <command> --help` prints.
+var commandHelp = map[string]string{
+	"list": "usage: skill-link list [flags]\n\nShow the audit report.\n\n" + listFlagsHelp,
+	"link": linkUsage + "\nSymlink skills from the store into each dest. --force (-f) replaces a symlink that\n" +
+		"points elsewhere, never a real directory.\n\n" + destHelp,
+	"unlink": unlinkUsage + "\nRemove those symlinks. Real directories are never touched.\n\n" + destHelp,
+	"init":   "usage: skill-link init [--force]\n\nWrite a starter config file. --force (-f) overwrites an existing one.\n",
+	"config": "usage: skill-link config\n\nShow the resolved config and where it came from.\n",
+}
+
+// printHelp prints one command's help, or the full usage without a known command.
+func printHelp(cmd string) {
+	if strings.HasPrefix(cmd, "-") && cmd != "-h" && cmd != "--help" {
+		cmd = "list" // a bare list flag, as in `skill-link --diff --help`
+	}
+	if text, ok := commandHelp[cmd]; ok {
+		fmt.Print(text)
+		return
+	}
+	fmt.Print(usage)
+}
 
 // showHidden includes dot-entries such as .system in the report.
 var showHidden bool
@@ -119,10 +150,12 @@ func run() int {
 		cmd = args[0]
 	}
 
-	switch cmd {
-	case "-h", "--help", "help":
-		fmt.Print(usage)
+	if cmd == "help" || contains(args, "-h") || contains(args, "--help") {
+		printHelp(cmd)
 		return 0
+	}
+
+	switch cmd {
 	case "init":
 		return DoInit(configPath, args[1:])
 	case "", "config", "link", "unlink", "list":
