@@ -94,6 +94,37 @@ func capture(t *testing.T, fn func()) string {
 	return <-done
 }
 
+// captureStderr is capture for stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+
+	done := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- string(data)
+	}()
+
+	fn()
+	os.Stderr = old
+	w.Close()
+	return <-done
+}
+
+// captureAll runs fn and returns stdout, stderr and the exit code separately.
+func captureAll(t *testing.T, fn func() int) (stdout, stderr string, rc int) {
+	t.Helper()
+	stderr = captureStderr(t, func() {
+		stdout = capture(t, func() { rc = fn() })
+	})
+	return stdout, stderr, rc
+}
+
 func isSymlink(t *testing.T, path string) bool {
 	t.Helper()
 	fi, err := os.Lstat(path)

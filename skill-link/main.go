@@ -21,7 +21,9 @@ Usage:
   skill-link config                       show the resolved config and where it came from
 
 A dest is either a root label from the table (claude, codex, ...) or a path — an
-agent config dir (~/.claude) or a skills dir itself (~/.claude/skills).
+agent config dir (~/.claude) or a skills dir itself (~/.claude/skills). Skills come
+first and dests last: the first argument is always a skill, even when a root has the
+same name.
 
 List flags:
   --diffs             only skills whose copies differ

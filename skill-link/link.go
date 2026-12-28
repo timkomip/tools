@@ -170,23 +170,64 @@ func makeLink(src, path, dir string) error {
 	return os.Symlink(target, path)
 }
 
-// splitArgs separates skill names from dests. A dest is a root label or a path.
-func splitArgs(cfg *Config, args []string) (skills, dests []string) {
-	labels := map[string]bool{}
-	for _, r := range cfg.Roots {
-		labels[r.Label] = true
+// looksLikePath reports whether an argument is spelled as a path rather than a name.
+func looksLikePath(a string) bool {
+	return strings.HasPrefix(a, "~") || strings.Contains(a, string(os.PathSeparator))
+}
+
+// knownSkill reports whether any root has an entry with this name.
+func knownSkill(cfg *Config, name string) bool {
+	if name == "." || name == ".." {
+		return false
 	}
-	for _, a := range args {
-		isPath := strings.HasPrefix(a, "~") || strings.HasPrefix(a, "/") ||
-			strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") ||
-			strings.Contains(a, string(os.PathSeparator))
-		if labels[a] || isPath {
-			dests = append(dests, a)
-		} else {
-			skills = append(skills, a)
+	for _, r := range cfg.Roots {
+		if lexists(filepath.Join(r.Path, name)) {
+			return true
 		}
 	}
-	return skills, dests
+	return false
+}
+
+// isDestArg reports whether a trailing argument names a dest: a root label, a
+// path, or a bare relative dir such as .claude. A bare name only counts when it
+// looks like an agent dir and is not a skill, so running from inside a skills
+// dir does not turn skill names into dests.
+func isDestArg(cfg *Config, a string) bool {
+	if _, ok := cfg.Root(a); ok || looksLikePath(a) {
+		return true
+	}
+	path := expandPath(a)
+	return isDir(path) && !knownSkill(cfg, a) &&
+		(filepath.Base(path) == "skills" || isDir(filepath.Join(path, "skills")) || looksLikeConfigDir(cfg, path))
+}
+
+// splitArgs separates skill names from dests by position: the first argument is
+// always a skill, and the longest run of dests at the end are the dests. The
+// error names the argument that made the split impossible.
+func splitArgs(cfg *Config, args []string) (skills, dests []string, err error) {
+	if len(args) == 0 {
+		return nil, nil, destErrorf("no skill or dest given")
+	}
+	i := len(args)
+	for i > 1 && isDestArg(cfg, args[i-1]) {
+		i--
+	}
+	skills, dests = args[:i], args[i:]
+	for _, a := range skills {
+		if looksLikePath(a) {
+			return nil, nil, destErrorf("%q is a path, but a skill name is expected there (skills first, then dests)", a)
+		}
+		if _, ok := cfg.Root(a); ok && !knownSkill(cfg, a) {
+			return nil, nil, destErrorf("%q is a root label, but a skill name is expected there (skills first, then dests)", a)
+		}
+	}
+	if len(args) == 1 {
+		return nil, nil, destErrorf("%q is the only argument; both a skill and a dest are needed", args[0])
+	}
+	if len(dests) == 0 {
+		return nil, nil, destErrorf("no dest: %q is not a root label, a path or an agent config dir", args[len(args)-1])
+	}
+	return skills, dests, nil
 }
 
 // resolveDests resolves every dest argument, reporting each failure as it goes.
@@ -208,8 +249,9 @@ func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int
 
 // DoLink symlinks skills out of the store into one or more dests.
 func DoLink(cfg *Config, args []string) int {
-	names, destArgs := splitArgs(cfg, args)
-	if len(names) == 0 || len(destArgs) == 0 {
+	names, destArgs, err := splitArgs(cfg, args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: skill-link link <skill>... <dest>...")
 		return 2
 	}
@@ -312,8 +354,9 @@ func realCopiesElsewhere(cfg *Config, name string) []string {
 
 // DoUnlink removes symlinks. It never deletes a real directory.
 func DoUnlink(cfg *Config, args []string) int {
-	names, destArgs := splitArgs(cfg, args)
-	if len(names) == 0 || len(destArgs) == 0 {
+	names, destArgs, err := splitArgs(cfg, args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: skill-link unlink <skill>... <dest>...")
 		return 2
 	}
