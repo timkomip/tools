@@ -78,8 +78,9 @@ const listFlagsHelp = `List flags:
                       between the store copy and A. Exits like diff(1): 0 identical,
                       1 different, 2 trouble
   --prune             delete broken symlinks
-  --check             exit 1 if any link is broken or any copies differ; goes with
-                      the plain report, --diffs or --unique
+  --check             exit 1 if any link is broken or any copies differ, 2 if the
+                      config cannot be loaded; goes with the plain report, --diffs
+                      or --unique
 `
 
 const (
@@ -170,7 +171,11 @@ func run() int {
 
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
-		fatalf("%v", err)
+		fmt.Fprintln(os.Stderr, err)
+		if contains(args, "--diff") || contains(args, "-d") || contains(args, "--check") {
+			return 2 // 1 already means "different" or "problems found"
+		}
+		return 1
 	}
 
 	switch cmd {

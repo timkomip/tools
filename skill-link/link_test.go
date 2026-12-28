@@ -19,7 +19,9 @@ func TestSplitArgs(t *testing.T) {
 	writeFile(t, filepath.Join(proj, ".claude", "settings.json"), "")
 	mkSkill(t, proj, "eli5", "a dir named like a skill")
 	writeFile(t, filepath.Join(proj, "eli5", "AGENTS.md"), "")
-	mkDir(t, filepath.Join(proj, "plain"))
+	writeFile(t, filepath.Join(proj, "api", "AGENTS.md"), "")
+	mkDir(t, filepath.Join(proj, "api", "skills"))
+	mkDir(t, filepath.Join(proj, "skills"))
 	t.Chdir(proj)
 
 	tests := []struct {
@@ -35,6 +37,9 @@ func TestSplitArgs(t *testing.T) {
 		{"trailing labels are all dests", []string{"commit", "codex", "claude"},
 			[]string{"commit"}, []string{"codex", "claude"}},
 		{"bare relative config dir", []string{"commit", ".claude"}, []string{"commit"}, []string{".claude"}},
+		{"bare skills dir", []string{"commit", "skills"}, []string{"commit"}, []string{"skills"}},
+		{"any other bare name is a skill, even if such a dir exists", []string{"commit", "api", "claude"},
+			[]string{"commit", "api"}, []string{"claude"}},
 		{"a known skill wins over a dir of that name", []string{"commit", "eli5", "claude"},
 			[]string{"commit", "eli5"}, []string{"claude"}},
 	}
@@ -56,7 +61,7 @@ func TestSplitArgs(t *testing.T) {
 		want string // the argument the message must name
 	}{
 		{"no dest", []string{"commit", "eli5"}, `"eli5"`},
-		{"dest is not an agent dir", []string{"commit", "plain"}, `"plain"`},
+		{"bare dir that needs a ./", []string{"commit", "api"}, "./api"},
 		{"only labels, none a skill", []string{"claude", "agents"}, `"claude"`},
 		{"only one argument", []string{"claude"}, `"claude"`},
 		{"only one argument, both a label and a skill", []string{"codex"}, "only argument"},

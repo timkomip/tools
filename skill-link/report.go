@@ -238,10 +238,20 @@ func DoDiff(cfg *Config, sc *Scan, args []string) int {
 			return 2
 		}
 		a, b = pick[0], pick[1]
+		for _, l := range pick { // prefer a pair that differs over an identical one
+			if perRoot[l].Kind == KindDir && perRoot[l].Hash != perRoot[a].Hash {
+				b = l
+				break
+			}
+		}
 	}
 	for _, l := range []string{a, b} {
 		if _, ok := perRoot[l]; !ok {
 			fmt.Fprintf(os.Stderr, "%s not in root %q (have: %s)\n", name, l, strings.Join(order, ", "))
+			return 2
+		}
+		if perRoot[l].Kind == KindBroken {
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: broken link in root %q", bold(name), l)))
 			return 2
 		}
 	}
@@ -256,7 +266,11 @@ func DoDiff(cfg *Config, sc *Scan, args []string) int {
 	fmt.Println(dim(fmt.Sprintf("  a = %s\n  b = %s", tildePath(pa), tildePath(pb))))
 	fmt.Println()
 
-	cmd := exec.Command("diff", "-ru", "--label", a+"/"+name, "--label", b+"/"+name, pa, pb)
+	argv := []string{"-ru", "--label", a + "/" + name, "--label", b + "/" + name}
+	for _, n := range cfg.Ignore { // so the verdict matches the report's
+		argv = append(argv, "-x", n)
+	}
+	cmd := exec.Command("diff", append(argv, pa, pb)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	err := cmd.Run()
 	var exit *exec.ExitError

@@ -56,9 +56,9 @@ point to an agent config dir (`~/.claude`) or directly to a skills dir (`~/.clau
 be relative (`.claude`). If a config dir has no `skills/` yet, `link` creates it.
 
 Skills come first and dests last. The first argument is always a skill, even when a root has the same
-name, so `link codex claude` links the skill `codex` into the root `claude`. After that, the labels,
-paths and agent config dirs at the end of the line are the dests. If a bare name is both a skill and a
-directory here, it is read as the skill; write `./name` for the directory.
+name, so `link codex claude` links the skill `codex` into the root `claude`. After that, the labels
+and paths at the end of the line are the dests. A bare `.claude` or `skills` in the current directory
+counts as a path; for any other directory write `./name`, because a bare `name` is read as a skill.
 
 Flags for the report (`skill-link` or `skill-link list`):
 
@@ -66,8 +66,8 @@ Flags for the report (`skill-link` or `skill-link list`):
 | --- | --- |
 | `--diffs` | Only skills whose copies differ |
 | `--unique`, `-u` | Only skills in a single root |
-| `--check` | Exit 1 if any link is broken or any copies differ. Goes with the plain report, `--diffs` or `--unique` |
-| `--diff NAME [A B]`, `-d` | Unified diff of `NAME` between two roots. With only `A`, between the store copy and `A`. Exits like `diff(1)`: 0 identical, 1 different, 2 trouble |
+| `--check` | Exit 1 if any link is broken or any copies differ, 2 if the config cannot be loaded. Goes with the plain report, `--diffs` or `--unique` |
+| `--diff NAME [A B]`, `-d` | Unified diff of `NAME` between two roots, by default the first two real copies that differ. Skips `ignore_names`. With only `A`, between the store copy and `A`. Exits like `diff(1)`: 0 identical, 1 different, 2 trouble |
 | `--prune` | Delete broken symlinks |
 
 Global flags work anywhere on the line. They are `--config PATH`, `--all` to include dot-entries

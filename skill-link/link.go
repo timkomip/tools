@@ -189,15 +189,18 @@ func knownSkill(cfg *Config, name string) bool {
 }
 
 // isDestArg reports whether a trailing argument names a dest: a root label, a
-// path, or a bare relative dir such as .claude. A bare name only counts when it
-// looks like an agent dir and is not a skill, so running from inside a skills
-// dir does not turn skill names into dests.
+// path, or a bare relative agent dir such as .claude or skills. Any other bare
+// name is taken as a skill even if a dir of that name exists here, so a mistyped
+// skill cannot turn into a dest; ./name says it is a dir.
 func isDestArg(cfg *Config, a string) bool {
 	if _, ok := cfg.Root(a); ok || looksLikePath(a) {
 		return true
 	}
+	if knownSkill(cfg, a) || (a != "skills" && !strings.HasPrefix(a, ".")) {
+		return false
+	}
 	path := expandPath(a)
-	return isDir(path) && !knownSkill(cfg, a) &&
+	return isDir(path) &&
 		(filepath.Base(path) == "skills" || isDir(filepath.Join(path, "skills")) || looksLikeConfigDir(cfg, path))
 }
 
@@ -223,6 +226,9 @@ func splitArgs(cfg *Config, args []string) (skills, dests []string, err error) {
 	}
 	if len(args) == 1 {
 		return nil, nil, destErrorf("%q is the only argument; both a skill and a dest are needed", args[0])
+	}
+	if last := args[len(args)-1]; len(dests) == 0 && isDir(expandPath(last)) {
+		return nil, nil, destErrorf("no dest: %q is read as a skill name; write ./%s if you mean the directory", last, last)
 	}
 	if len(dests) == 0 {
 		return nil, nil, destErrorf("no dest: %q is not a root label, a path or an agent config dir", args[len(args)-1])

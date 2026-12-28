@@ -130,3 +130,22 @@ func TestHelpAnywhere(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigErrorExitCode(t *testing.T) {
+	testHome(t)
+	tests := []struct {
+		args []string
+		want int
+	}{
+		{[]string{"list"}, 1},
+		{[]string{"--diff", "commit"}, 2}, // 1 would mean "different"
+		{[]string{"list", "-d", "commit"}, 2},
+		{[]string{"--check"}, 2}, // 1 would mean "problems found"
+	}
+	for _, tc := range tests {
+		_, stderr, rc := runMain(t, append([]string{"--config", "/nonexistent.toml"}, tc.args...)...)
+		if rc != tc.want || !strings.Contains(stderr, "no such config file") {
+			t.Errorf("%v: rc = %d, stderr = %q; want %d", tc.args, rc, stderr, tc.want)
+		}
+	}
+}

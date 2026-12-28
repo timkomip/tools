@@ -328,6 +328,51 @@ func TestDoDiffTrouble(t *testing.T) {
 	}
 }
 
+func TestDoDiffPicksCopiesThatDiffer(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude", "codex")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "same")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "same")
+	mkSkill(t, cfg.Roots[2].Path, "alpha", "different")
+	sc := ScanRoots(cfg, false)
+
+	out, _, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"alpha"}) })
+	if rc != 1 || !strings.Contains(out, "alpha: agents vs codex") {
+		t.Errorf("rc = %d, output = %q; want 1 and the copy that differs", rc, out)
+	}
+}
+
+func TestDoDiffSkipsIgnoredNames(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "same")
+	writeFile(t, filepath.Join(mkSkill(t, cfg.Roots[1].Path, "alpha", "same"), ".DS_Store"), "junk")
+	sc := ScanRoots(cfg, false)
+
+	out, _, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"alpha"}) })
+	if rc != 0 || !strings.Contains(out, "identical") {
+		t.Errorf("rc = %d, output = %q; want the same verdict as the report", rc, out)
+	}
+}
+
+func TestDoDiffRefusesABrokenLink(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "same")
+	if err := os.Symlink("copy/alpha", filepath.Join(cfg.Roots[1].Path, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	// The raw link text happens to resolve from here, but not from the root.
+	mkSkill(t, filepath.Join(home, "copy"), "alpha", "same")
+	t.Chdir(home)
+	sc := ScanRoots(cfg, false)
+
+	_, stderr, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"alpha", "claude"}) })
+	if rc != 2 || !strings.Contains(stderr, "broken link") {
+		t.Errorf("rc = %d, stderr = %q; want 2 and a broken link error", rc, stderr)
+	}
+}
+
 func TestDoDiffOneRoot(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude", "codex")
