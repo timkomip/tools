@@ -36,7 +36,7 @@ worktrees = "~/code/a-worktrees/{repo}/{slug}"
 
 [[repos]]
 name      = "relay"
-location  = "~/code/b/fluent-relay"
+location  = "~/code/b/event-relay"
 copy      = ["mise.toml"]
 fetch     = true
 `
@@ -123,7 +123,7 @@ copy      = ["mise.toml"]
 
 [[repos]]
 name      = "relay"
-location  = "~/code/org/repos/fluent-relay"
+location  = "~/code/org/repos/event-relay"
 worktrees = "~/code/org/relay-worktrees/{slug}"
 base      = "origin/develop"
 `
@@ -148,7 +148,7 @@ base      = "origin/develop"
 	}
 
 	// The exact block beats the glob that also covers it.
-	exact := cfg.For(filepath.Join(home, "code/org/repos/fluent-relay"))
+	exact := cfg.For(filepath.Join(home, "code/org/repos/event-relay"))
 	if exact.Worktrees != "~/code/org/relay-worktrees/{slug}" || exact.Base != "origin/develop" {
 		t.Errorf("exact block did not win: %+v", exact)
 	}
@@ -188,7 +188,7 @@ func TestRepoEntryMatches(t *testing.T) {
 func TestRepoNamed(t *testing.T) {
 	home := testHome(t)
 	repos := filepath.Join(home, "code/org/repos")
-	initRepo(t, filepath.Join(repos, "fluent-relay"))
+	initRepo(t, filepath.Join(repos, "event-relay"))
 	initRepo(t, filepath.Join(repos, "ingest-api"))
 	initRepo(t, filepath.Join(home, "elsewhere/solo"))
 	mkDir(t, filepath.Join(repos, "not-a-repo"))
@@ -206,7 +206,7 @@ location = "~/elsewhere/solo"
 	}
 
 	for _, tc := range []struct{ name, want string }{
-		{"fluent-relay", filepath.Join(repos, "fluent-relay")}, // from the glob
+		{"event-relay", filepath.Join(repos, "event-relay")}, // from the glob
 		{"ingest-api", filepath.Join(repos, "ingest-api")},
 		{"solo", filepath.Join(home, "elsewhere/solo")}, // by explicit name
 	} {
@@ -226,7 +226,7 @@ location = "~/elsewhere/solo"
 		}
 	}
 
-	want := []string{"fluent-relay", "ingest-api", "solo"}
+	want := []string{"event-relay", "ingest-api", "solo"}
 	if got := cfg.RepoNames(); !reflect.DeepEqual(got, want) {
 		t.Errorf("RepoNames() = %v, want %v", got, want)
 	}
@@ -235,10 +235,10 @@ location = "~/elsewhere/solo"
 // Without [[repos]] blocks there is nothing to look a name up in.
 func TestRepoNamedNeedsConfig(t *testing.T) {
 	home := testHome(t)
-	initRepo(t, filepath.Join(home, "code/org/repos/fluent-relay"))
+	initRepo(t, filepath.Join(home, "code/org/repos/event-relay"))
 
 	cfg := defaultConfig()
-	if _, _, ok := cfg.RepoNamed("fluent-relay"); ok {
+	if _, _, ok := cfg.RepoNamed("event-relay"); ok {
 		t.Error("an unconfigured repo should not resolve by name")
 	}
 	if names := cfg.RepoNames(); len(names) != 0 {

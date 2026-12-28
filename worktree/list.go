@@ -123,7 +123,7 @@ func locations(repo *Repo, wts []Worktree, full bool) (locs []string, common str
 		case full:
 			locs[i] = w.Path
 		case strings.EqualFold(leaf, slug) || realPath(w.Path) == repo.Root:
-			// herdr and friends lowercase their dirs; still "just the branch".
+			// Some tools lowercase their dirs; still "just the branch".
 			loc := tildePath(filepath.Dir(w.Path)) + "/"
 			locs[i] = strings.TrimSuffix(loc, repo.Name+"/") // the header names the repo
 		default:

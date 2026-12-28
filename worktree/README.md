@@ -122,7 +122,7 @@ copy      = ["mise.toml"]
 
 [[repos]]
 name      = "relay"
-location  = "~/code/example-org/repos/fluent-relay"
+location  = "~/code/example-org/repos/event-relay"
 copy      = ["mise.toml", ".env.local"]
 ```
 
@@ -151,7 +151,7 @@ worktrees = "~/code/example-org/worktrees/{repo}/{slug}"
 # one repo, under a shorter name
 [[repos]]
 name      = "relay"
-location  = "~/code/example-org/repos/fluent-relay"
+location  = "~/code/example-org/repos/event-relay"
 ```
 
 | Key | Meaning |
@@ -165,14 +165,14 @@ and a relative pattern matches any tail of the path, so `example-org/repos/*` wo
 spelling out your home directory. `~/code/example-org/repos/*` therefore covers the repos in that
 directory and not the directories inside them.
 
-Names come only from here. `worktree add fluent-relay eng/8400` works because a block covers it;
+Names come only from here. `worktree add event-relay eng/8400` works because a block covers it;
 a name nothing covers is an error, and the message lists what is configured:
 
 ```
 $ worktree add invalidreponame eng/8400
 error: no such repo: invalidreponame
        configured repos:
-         fluent-relay
+         event-relay
          ingest-api
          relay
 ```

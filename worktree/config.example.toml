@@ -15,12 +15,9 @@ location  = "~/code/example-org/repos/*"
 worktrees = "~/code/example-org/worktrees/{repo}/{slug}"
 copy      = ["mise.toml"]
 
-[[repos]]
-location  = "~/code/timkomip/*"
-
 # One repo with its own settings. name is optional — without it the repo is
 # called after its directory. With it, {repo} expands to the name.
 [[repos]]
 name      = "relay"
-location  = "~/code/example-org/repos/fluent-relay"
+location  = "~/code/example-org/repos/event-relay"
 copy      = ["mise.toml", ".env.local"]

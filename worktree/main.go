@@ -69,7 +69,7 @@ CONFIG
 
     [[repos]]                                  # one repo, its own settings
     name      = "relay"
-    location  = "~/code/some-org/repos/fluent-relay"
+    location  = "~/code/some-org/repos/event-relay"
 
   worktrees  where worktrees go. Placeholders: {repo} {branch} {slug} {repo_root}
              {parent}. A relative path resolves from the repo root.
