@@ -92,12 +92,36 @@ func (c *Config) fromDefaults() bool { return strings.HasPrefix(c.Source, "built
 // ---------------------------------------------------------------------------
 
 // expandPath resolves $VARS and a leading ~, then makes the path absolute.
-func expandPath(p string) string {
-	p = os.ExpandEnv(p)
+func expandPath(p string) string { return absPath(os.ExpandEnv(p), "") }
+
+// expandConfigPath is expandPath for a path written in a config file: an unset
+// $VAR is an error, since it would silently collapse the path, and a relative
+// path starts at dir, the config file's directory.
+func expandConfigPath(p, dir string) (string, error) {
+	unset := ""
+	p = os.Expand(p, func(name string) string {
+		v, ok := os.LookupEnv(name)
+		if !ok && unset == "" {
+			unset = name
+		}
+		return v
+	})
+	if unset != "" {
+		return "", fmt.Errorf("$%s is not set", unset)
+	}
+	return absPath(p, dir), nil
+}
+
+// absPath resolves a leading ~, then makes the path absolute, starting at dir or
+// at the current directory when dir is empty.
+func absPath(p, dir string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
 			p = filepath.Join(home, strings.TrimPrefix(p, "~"))
 		}
+	}
+	if dir != "" && !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -241,7 +265,8 @@ type tomlFile struct {
 	} `toml:"options"`
 }
 
-// ParseConfig decodes and validates a config file. path is only used in messages.
+// ParseConfig decodes and validates a config file. path is used in messages
+// and as the base for relative root paths.
 func ParseConfig(data, path string) (*Config, error) {
 	where := tildePath(path)
 
@@ -279,7 +304,11 @@ func ParseConfig(data, path string) (*Config, error) {
 		if strings.TrimSpace(raw) == "" {
 			return nil, fmt.Errorf("%s: roots.%s must be a non-empty path", where, label)
 		}
-		dir := skillsDirFor(expandPath(raw))
+		expanded, err := expandConfigPath(raw, filepath.Dir(path))
+		if err != nil {
+			return nil, fmt.Errorf("%s: roots.%s: %v", where, label, err)
+		}
+		dir := skillsDirFor(expanded)
 		real := realPath(dir)
 		if other, dup := byDir[real]; dup {
 			return nil, fmt.Errorf("%s: roots %q and %q are the same directory (%s)",
@@ -300,7 +329,11 @@ func ParseConfig(data, path string) (*Config, error) {
 		}
 		if store == "" {
 			// Not a label — accept a path that names one of the roots.
-			store = byDir[realPath(skillsDirFor(expandPath(f.Store)))]
+			expanded, err := expandConfigPath(f.Store, filepath.Dir(path))
+			if err != nil {
+				return nil, fmt.Errorf("%s: store: %v", where, err)
+			}
+			store = byDir[realPath(skillsDirFor(expanded))]
 		}
 		if store == "" {
 			return nil, fmt.Errorf("%s: store %q is not one of the roots (%s)",

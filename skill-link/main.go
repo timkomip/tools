@@ -61,7 +61,8 @@ CONFIG
   roots   label = path. The key is the column label in the table, and the key
           order is the column order. A path whose last component is not "skills"
           gets "skills" appended, so "~/.claude" and "~/.claude/skills" mean the
-          same thing.
+          same thing. A relative path starts at the config file's directory, and
+          an unset $VAR is an error.
   store   which root holds the real directories — a label, or a path matching one
           of the roots. Defaults to the first root.
   options optional. ignore_names: skipped when hashing a skill for comparison.

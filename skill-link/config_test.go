@@ -201,6 +201,50 @@ func TestParseConfigErrors(t *testing.T) {
 	}
 }
 
+func TestParseConfigUnsetVariable(t *testing.T) {
+	testHome(t)
+	t.Setenv("SKILL_LINK_TEST_SET", "/opt/agents")
+	tests := []struct{ name, data, want string }{
+		{"root", "[roots]\nwork = \"$SKILL_LINK_TEST_UNSET/.claude\"\n", "roots.work: $SKILL_LINK_TEST_UNSET is not set"},
+		{"braces", "[roots]\nwork = \"${SKILL_LINK_TEST_UNSET}/.claude\"\n", "roots.work: $SKILL_LINK_TEST_UNSET is not set"},
+		{"store", "store = \"$SKILL_LINK_TEST_UNSET/x\"\n[roots]\na = \"~/.a\"\n", "store: $SKILL_LINK_TEST_UNSET is not set"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseConfig(tc.data, "t.toml")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	cfg, err := ParseConfig("[roots]\nwork = \"$SKILL_LINK_TEST_SET/.claude\"\n", "t.toml")
+	if err != nil || cfg.Roots[0].Path != "/opt/agents/.claude/skills" {
+		t.Errorf("cfg = %+v, err = %v; a set variable should expand", cfg, err)
+	}
+}
+
+func TestRelativeRootsResolveAgainstTheConfigFile(t *testing.T) {
+	home := testHome(t)
+	path := filepath.Join(home, "conf", "c.toml")
+	writeFile(t, path, "store = \"./x\"\n[roots]\nother = \"../y\"\nrel = \"./x\"\n")
+
+	for _, cwd := range []string{home, "/"} {
+		t.Chdir(cwd)
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Root{
+			{"other", filepath.Join(home, "y", "skills")},
+			{"rel", filepath.Join(home, "conf", "x", "skills")},
+		}
+		if !reflect.DeepEqual(cfg.Roots, want) || cfg.Store != "rel" {
+			t.Errorf("from %s: roots = %v, store = %q; want %v, rel", cwd, cfg.Roots, cfg.Store, want)
+		}
+	}
+}
+
 func TestDiscoverRoots(t *testing.T) {
 	home := testHome(t)
 	mkDir(t, filepath.Join(home, ".codex"))
