@@ -366,6 +366,249 @@ func TestDoUnlink(t *testing.T) {
 	})
 }
 
+// readOnly makes dir unwritable for the rest of the test, so removes fail.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+}
+
+func symlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidSkillName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"commit": true, ".system": true, "a..b": true, "a-b": true,
+		"": false, ".": false, "..": false, "-x": false, "a/b": false, "../x": false,
+	} {
+		if got := validSkillName(name); got != want {
+			t.Errorf("validSkillName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestInvalidSkillNames(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "a")
+
+	// One agent whose config dir is a symlink, one whose skills dir is.
+	mkDir(t, filepath.Join(home, "dotfiles", "claude", "skills"))
+	mkDir(t, filepath.Join(home, "dotfiles", "codex-skills"))
+	mkDir(t, filepath.Join(home, ".codex"))
+	claudeDir := filepath.Join(home, ".claude")
+	codexSkills := filepath.Join(home, ".codex", "skills")
+	symlink(t, filepath.Join("dotfiles", "claude"), claudeDir)
+	symlink(t, filepath.Join("..", "dotfiles", "codex-skills"), codexSkills)
+	cfg.Roots = append(cfg.Roots,
+		Root{"claude", filepath.Join(claudeDir, "skills")}, Root{"codex", codexSkills})
+
+	cmds := map[string]func(*Config, []string) int{"link": DoLink, "unlink": DoUnlink}
+	for cmd, do := range cmds {
+		for _, name := range []string{"..", ".", "", "-x"} {
+			for _, dest := range []string{"claude", "codex"} {
+				t.Run(cmd+" "+name+" "+dest, func(t *testing.T) {
+					// A valid name alongside the bad one must not be acted on either.
+					out := capture(t, func() {
+						if rc := do(cfg, []string{"alpha", name, dest}); rc != 2 {
+							t.Errorf("rc = %d, want 2", rc)
+						}
+					})
+					if !strings.Contains(out, name+": not a valid skill name") {
+						t.Errorf("output = %q", out)
+					}
+					if !isSymlink(t, claudeDir) || !isSymlink(t, codexSkills) {
+						t.Fatal("an agent's own symlink was removed")
+					}
+					if lexists(filepath.Join(home, "."+dest, "skills", "alpha")) {
+						t.Error("alpha was linked despite the invalid name")
+					}
+				})
+			}
+		}
+	}
+
+	t.Run("--force does not allow them", func(t *testing.T) {
+		out := capture(t, func() {
+			if rc := DoUnlink(cfg, []string{"--force", "..", "claude"}); rc != 2 {
+				t.Errorf("rc = %d, want 2", rc)
+			}
+		})
+		if !strings.Contains(out, "..: not a valid skill name") {
+			t.Errorf("output = %q", out)
+		}
+		if !isSymlink(t, claudeDir) {
+			t.Fatal("the config dir symlink was removed")
+		}
+	})
+}
+
+func TestDoUnlinkOwnership(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+	mkSkill(t, store, "alpha", "a")
+	elsewhere := mkSkill(t, filepath.Join(home, "elsewhere"), "mine", "m")
+	symlink(t, elsewhere, filepath.Join(store, "alias"))
+
+	tests := []struct {
+		name, target string
+		owned        bool
+		shown        string // target named in the refusal
+	}{
+		{"live link into the store", filepath.Join(store, "alpha"), true, ""},
+		{"live relative link into the store", "../../.agents/skills/alpha", true, ""},
+		{"broken link into the store", filepath.Join(store, "gone"), true, ""},
+		{"broken relative link into the store", "../../.agents/skills/gone", true, ""},
+		{"live link outside the store", elsewhere, false, "~/elsewhere/mine"},
+		{"broken link outside the store", filepath.Join(home, "nope", "x"), false, "~/nope/x"},
+		{"broken relative link outside the store", "../nope", false, "~/.claude/nope"},
+		{"link to the store itself", store, false, "~/.agents/skills"},
+		{"broken link to a sibling sharing the store's prefix", store + "-old/x", false, "~/.agents/skills-old/x"},
+		{"broken link leaving the store through a symlink", store + "/alias/../gone", false, "~/elsewhere/gone"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			link := filepath.Join(claude, "s")
+			symlink(t, tc.target, link)
+			t.Cleanup(func() { os.Remove(link) })
+
+			wantRC := 1
+			if tc.owned {
+				wantRC = 0
+			}
+			out := capture(t, func() {
+				if rc := DoUnlink(cfg, []string{"s", "claude"}); rc != wantRC {
+					t.Errorf("rc = %d, want %d", rc, wantRC)
+				}
+			})
+			if tc.owned {
+				if lexists(link) {
+					t.Errorf("the link is still there; output = %q", out)
+				}
+				return
+			}
+			want := "s: claude link points to " + tc.shown + ", not the store — pass --force to remove it"
+			if !strings.Contains(out, want) {
+				t.Errorf("output = %q, want %q", out, want)
+			}
+			if !isSymlink(t, link) {
+				t.Fatal("a link the store does not own was removed")
+			}
+
+			out = capture(t, func() {
+				if rc := DoUnlink(cfg, []string{"s", "claude", "--force"}); rc != 0 {
+					t.Errorf("--force: rc = %d, want 0", rc)
+				}
+			})
+			if lexists(link) || !strings.Contains(out, "unlinked s from claude") {
+				t.Errorf("--force did not remove the link; output = %q", out)
+			}
+		})
+	}
+
+	t.Run("--force still refuses real directories and the store", func(t *testing.T) {
+		local := mkSkill(t, claude, "local", "l")
+		stored := filepath.Join(store, "linked")
+		symlink(t, elsewhere, stored)
+		capture(t, func() {
+			if rc := DoUnlink(cfg, []string{"--force", "local", "claude"}); rc != 1 {
+				t.Errorf("real dir: rc = %d, want 1", rc)
+			}
+			if rc := DoUnlink(cfg, []string{"--force", "linked", "agents"}); rc != 1 {
+				t.Errorf("store: rc = %d, want 1", rc)
+			}
+		})
+		if !isDir(local) || !isSymlink(t, stored) {
+			t.Error("--force removed something it must not")
+		}
+	})
+}
+
+// Links are written with the store path as configured, which is not its real
+// path when the store sits behind a symlink.
+func TestDoUnlinkSymlinkedDirs(t *testing.T) {
+	home := testHome(t)
+	for _, l := range []string{"agents", "claude"} {
+		mkDir(t, filepath.Join(home, "dotfiles", "deep", l, "skills"))
+		symlink(t, filepath.Join("dotfiles", "deep", l), filepath.Join(home, "."+l))
+	}
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+
+	for name, target := range map[string]string{
+		"absolute": filepath.Join(store, "gone"),
+		"relative": "../../agents/skills/gone", // from the real dir, as the kernel reads it
+	} {
+		t.Run(name, func(t *testing.T) {
+			link := filepath.Join(claude, "gone")
+			symlink(t, target, link)
+			t.Cleanup(func() { os.Remove(link) })
+			out := capture(t, func() {
+				if rc := DoUnlink(cfg, []string{"gone", "claude"}); rc != 0 {
+					t.Errorf("rc = %d, want 0", rc)
+				}
+			})
+			if lexists(link) {
+				t.Errorf("the link is still there; output = %q", out)
+			}
+		})
+	}
+}
+
+func TestRemoveFailures(t *testing.T) {
+	setup := func(t *testing.T, target string) (*Config, string) {
+		home := testHome(t)
+		cfg := testConfig(t, home, "agents", "claude")
+		mkSkill(t, cfg.Roots[0].Path, "alpha", "a")
+		link := filepath.Join(cfg.Roots[1].Path, "alpha")
+		if target == "" {
+			target = filepath.Join(cfg.Roots[0].Path, "alpha")
+		}
+		symlink(t, target, link)
+		readOnly(t, cfg.Roots[1].Path)
+		return cfg, link
+	}
+
+	t.Run("unlink", func(t *testing.T) {
+		cfg, link := setup(t, "")
+		out := capture(t, func() {
+			if rc := DoUnlink(cfg, []string{"alpha", "claude"}); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+		})
+		if !strings.Contains(out, "err alpha: ") || !strings.Contains(out, "permission denied") ||
+			strings.Contains(out, "unlinked") {
+			t.Errorf("output = %q", out)
+		}
+		if !isSymlink(t, link) {
+			t.Error("the link is gone")
+		}
+	})
+
+	t.Run("link replacing a broken link", func(t *testing.T) {
+		cfg, _ := setup(t, "/nonexistent")
+		out := capture(t, func() {
+			if rc := DoLink(cfg, []string{"alpha", "claude"}); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+		})
+		if !strings.Contains(out, "err alpha: ") || !strings.Contains(out, "permission denied") ||
+			strings.Contains(out, "file exists") {
+			t.Errorf("output = %q", out)
+		}
+	})
+}
+
 func TestDoPrune(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")
