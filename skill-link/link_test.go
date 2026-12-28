@@ -337,6 +337,40 @@ func TestDoLinkRelativeThroughSymlinkedConfigDir(t *testing.T) {
 	}
 }
 
+// With the store behind a symlink too, the target spells out the real layout.
+func TestDoLinkRelativeToSymlinkedStore(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "claude")
+	claude := cfg.Roots[0].Path
+	src := mkSkill(t, filepath.Join(home, "dotfiles", "agents", "skills"), "alpha", "a")
+	if err := os.Symlink("dotfiles/agents", filepath.Join(home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Roots = append(cfg.Roots, Root{Label: "agents", Path: filepath.Join(home, ".agents", "skills")})
+	cfg.Store = "agents"
+	mkSkill(t, claude, "seed", "s")
+	if err := os.Symlink("seed", filepath.Join(claude, "seedlink")); err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, func() {
+		if rc := DoLink(cfg, []string{"alpha", "claude"}); rc != 0 {
+			t.Errorf("rc = %d", rc)
+		}
+	})
+	link := filepath.Join(claude, "alpha")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "../../dotfiles/agents/skills/alpha"; target != want {
+		t.Errorf("link target = %q, want %q", target, want)
+	}
+	if realPath(link) != src {
+		t.Errorf("link -> %s, want %s", realPath(link), src)
+	}
+}
+
 func TestDoLinkRemovesLinkThatDoesNotResolve(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")
