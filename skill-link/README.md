@@ -47,13 +47,16 @@ SKILL_LINK_INSTALL_DIR=/usr/local/bin make install
 | --- | --- |
 | `skill-link` | Audit report (same as `list`) |
 | `skill-link link <skill>... <dest>...` | Symlink skills from the store into one or more dests |
-| `skill-link unlink <skill>... <dest>...` | Remove those symlinks (never touches real directories) |
+| `skill-link unlink [--force] <skill>... <dest>...` | Remove those symlinks (never touches real directories) |
 | `skill-link init [--force]` | Write a starter config file |
 | `skill-link config` | Show the resolved config and where it came from |
 
 A `<dest>` is either a root label from the table (`claude`, `codex`, ...) or a path. Paths may
 point to an agent config dir (`~/.claude`) or directly to a skills dir (`~/.claude/skills`). If a
 config dir has no `skills/` yet, the tool creates it.
+
+`unlink` only removes links that point into the store, broken ones included. It refuses a link that
+points anywhere else and exits 1; pass `--force` to remove it anyway.
 
 List flags are `--diffs` for skills whose copies differ, `--unique` for skills in a single root,
 `--diff NAME [A B]` for a unified diff between two roots, and `--prune` to delete broken symlinks.

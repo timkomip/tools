@@ -16,12 +16,18 @@ Usage:
   skill-link                              audit report (same as ` + "`list`" + `)
   skill-link list [flags]                 audit report
   skill-link link <skill>... <dest>...    symlink skill(s) from the store into dest(s)
-  skill-link unlink <skill>... <dest>...  remove those symlink(s)
+  skill-link unlink [--force] <skill>... <dest>...
+                                          remove those symlink(s)
   skill-link init [--force]               write a starter config file
   skill-link config                       show the resolved config and where it came from
 
 A dest is either a root label from the table (claude, codex, ...) or a path — an
 agent config dir (~/.claude) or a skills dir itself (~/.claude/skills).
+
+Unlink flags:
+  --force             also remove symlinks that point outside the store. Without
+                      it, unlink only removes links into the store. Real
+                      directories are never removed.
 
 List flags:
   --diffs             only skills whose copies differ

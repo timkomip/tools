@@ -189,6 +189,25 @@ func splitArgs(cfg *Config, args []string) (skills, dests []string) {
 	return skills, dests
 }
 
+// validSkillName guards the paths built from a name: "." and ".." would point
+// them at the skills dir itself or the agent's config dir.
+func validSkillName(n string) bool {
+	return n != "" && n != "." && n != ".." && !strings.HasPrefix(n, "-") &&
+		!strings.ContainsAny(n, "/"+string(os.PathSeparator))
+}
+
+// checkSkillNames reports every invalid name and whether all of them were valid.
+func checkSkillNames(names []string) bool {
+	ok := true
+	for _, n := range names {
+		if !validSkillName(n) {
+			fmt.Println(errLine(fmt.Sprintf("%s: not a valid skill name", bold(n))))
+			ok = false
+		}
+	}
+	return ok
+}
+
 // resolveDests resolves every dest argument, reporting each failure as it goes.
 func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int) {
 	for _, a := range args {
@@ -211,6 +230,9 @@ func DoLink(cfg *Config, args []string) int {
 	names, destArgs := splitArgs(cfg, args)
 	if len(names) == 0 || len(destArgs) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: skill-link link <skill>... <dest>...")
+		return 2
+	}
+	if !checkSkillNames(names) {
 		return 2
 	}
 
@@ -270,7 +292,11 @@ func DoLink(cfg *Config, args []string) int {
 			case isLink && pathExists(path) && realPath(path) == srcReal:
 				fmt.Println(noopLine(fmt.Sprintf("%s -> %s already linked", bold(s.name), blue(d.Label))))
 			case isLink && !pathExists(path):
-				os.Remove(path)
+				if err := os.Remove(path); err != nil {
+					fmt.Println(errLine(fmt.Sprintf("%s: %v", bold(s.name), err)))
+					rc = 1
+					continue
+				}
 				if err := makeLink(s.path, path, d.Path); err != nil {
 					fmt.Println(errLine(err.Error()))
 					rc = 1
@@ -310,11 +336,46 @@ func realCopiesElsewhere(cfg *Config, name string) []string {
 	return out
 }
 
-// DoUnlink removes symlinks. It never deletes a real directory.
+// linkTarget returns where a symlink leads and whether that is an entry of the
+// store. A broken link cannot be resolved, so its raw target is used instead,
+// relative to the real dir holding the link.
+func linkTarget(path, storeReal string) (target string, inStore bool) {
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return target, filepath.Dir(target) == storeReal
+	}
+	target, err = os.Readlink(path)
+	if err != nil {
+		return path, false
+	}
+	if !filepath.IsAbs(target) {
+		// Not Join: it would collapse "symlink/.." before the symlink is followed.
+		target = realPath(filepath.Dir(path)) + string(os.PathSeparator) + target
+	}
+	// The link may spell the store by a symlinked path, so resolve the parent.
+	parent, base := filepath.Split(strings.TrimRight(target, string(os.PathSeparator)))
+	target = filepath.Join(realPath(parent), base)
+	return target, filepath.Dir(target) == storeReal
+}
+
+// DoUnlink removes symlinks that point into the store, or any symlink with
+// --force. It never deletes a real directory.
 func DoUnlink(cfg *Config, args []string) int {
-	names, destArgs := splitArgs(cfg, args)
+	force := false
+	var rest []string
+	for _, a := range args {
+		if a == "--force" {
+			force = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	names, destArgs := splitArgs(cfg, rest)
 	if len(names) == 0 || len(destArgs) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: skill-link unlink <skill>... <dest>...")
+		fmt.Fprintln(os.Stderr, "usage: skill-link unlink [--force] <skill>... <dest>...")
+		return 2
+	}
+	if !checkSkillNames(names) {
 		return 2
 	}
 
@@ -335,11 +396,22 @@ func DoUnlink(cfg *Config, args []string) int {
 			fi, err := os.Lstat(path)
 			switch {
 			case err == nil && fi.Mode()&fs.ModeSymlink != 0:
+				target, inStore := linkTarget(path, storeReal)
+				if !inStore && !force {
+					fmt.Println(errLine(fmt.Sprintf("%s: %s link points to %s, not the store — pass --force to remove it",
+						bold(n), d.Label, tildePath(target))))
+					rc = 1
+					continue
+				}
 				broken := ""
 				if !pathExists(path) {
 					broken = dim(" (was broken)")
 				}
-				os.Remove(path)
+				if err := os.Remove(path); err != nil {
+					fmt.Println(errLine(fmt.Sprintf("%s: %v", bold(n), err)))
+					rc = 1
+					continue
+				}
 				fmt.Println(okLine(fmt.Sprintf("unlinked %s from %s%s", bold(n), blue(d.Label), broken)))
 			case err != nil:
 				fmt.Println(noopLine(fmt.Sprintf("%s not linked in %s", bold(n), blue(d.Label))))
