@@ -287,6 +287,129 @@ func TestDoLinkUsesRelativeStyle(t *testing.T) {
 	}
 }
 
+// A relative link is read from the directory it physically lives in, so a
+// symlinked config dir (~/.claude -> dotfiles/claude) must not skew the target.
+func TestDoLinkRelativeThroughSymlinkedConfigDir(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents")
+	store := cfg.Roots[0].Path
+	src := mkSkill(t, store, "commit", "c")
+	mkSkill(t, store, "eli5", "e")
+
+	real := mkDir(t, filepath.Join(home, "dotfiles", "claude", "skills"))
+	if err := os.Symlink("dotfiles/claude", filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	// Seed the dir with a relative link so the tool matches that convention.
+	if err := os.Symlink("../../../.agents/skills/eli5", filepath.Join(real, "eli5")); err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(home, ".claude", "skills")
+	cfg.Roots = append(cfg.Roots, Root{Label: "claude", Path: claude})
+	link := filepath.Join(claude, "commit")
+
+	out := capture(t, func() {
+		if rc := DoLink(cfg, []string{"commit", "claude"}); rc != 0 {
+			t.Errorf("rc = %d", rc)
+		}
+	})
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("%v; output = %q", err, out)
+	}
+	if filepath.IsAbs(target) {
+		t.Errorf("link target = %q, want a relative path", target)
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Errorf("the link to %q dangles: %v", target, err)
+	}
+	if realPath(link) != src {
+		t.Errorf("link -> %s, want %s", realPath(link), src)
+	}
+
+	out = capture(t, func() {
+		if rc := DoLink(cfg, []string{"commit", "claude"}); rc != 0 {
+			t.Errorf("second run: rc = %d", rc)
+		}
+	})
+	if !strings.Contains(out, "already linked") {
+		t.Errorf("second run: output = %q", out)
+	}
+}
+
+// With the store behind a symlink too, the target spells out the real layout.
+func TestDoLinkRelativeToSymlinkedStore(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "claude")
+	claude := cfg.Roots[0].Path
+	src := mkSkill(t, filepath.Join(home, "dotfiles", "agents", "skills"), "alpha", "a")
+	if err := os.Symlink("dotfiles/agents", filepath.Join(home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Roots = append(cfg.Roots, Root{Label: "agents", Path: filepath.Join(home, ".agents", "skills")})
+	cfg.Store = "agents"
+	mkSkill(t, claude, "seed", "s")
+	if err := os.Symlink("seed", filepath.Join(claude, "seedlink")); err != nil {
+		t.Fatal(err)
+	}
+
+	capture(t, func() {
+		if rc := DoLink(cfg, []string{"alpha", "claude"}); rc != 0 {
+			t.Errorf("rc = %d", rc)
+		}
+	})
+	link := filepath.Join(claude, "alpha")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "../../dotfiles/agents/skills/alpha"; target != want {
+		t.Errorf("link target = %q, want %q", target, want)
+	}
+	if realPath(link) != src {
+		t.Errorf("link -> %s, want %s", realPath(link), src)
+	}
+}
+
+func TestDoLinkRemovesLinkThatDoesNotResolve(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+	mkSkill(t, store, "alpha", "a")
+	other := mkSkill(t, store, "other", "o")
+	link := filepath.Join(claude, "alpha")
+
+	run := func(t *testing.T, badTarget string) {
+		t.Helper()
+		symlink = func(_, path string) error { return os.Symlink(badTarget, path) }
+		t.Cleanup(func() { symlink = os.Symlink })
+
+		out := capture(t, func() {
+			if rc := DoLink(cfg, []string{"alpha", "claude"}); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+		})
+		if !strings.HasPrefix(out, "err") || !strings.Contains(out, "does not resolve to") {
+			t.Errorf("output = %q", out)
+		}
+		if strings.Contains(out, "ok ") {
+			t.Errorf("a failed link must not be reported as ok: %q", out)
+		}
+		if lexists(link) {
+			t.Error("the bad link was left behind")
+		}
+	}
+
+	t.Run("dangling", func(t *testing.T) { run(t, "../nowhere/alpha") })
+	t.Run("wrong skill", func(t *testing.T) { run(t, other) })
+	t.Run("while replacing a broken link", func(t *testing.T) {
+		if err := os.Symlink(filepath.Join(store, "gone"), link); err != nil {
+			t.Fatal(err)
+		}
+		run(t, "../nowhere/alpha")
+	})
+}
+
 func TestDoUnlink(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")
