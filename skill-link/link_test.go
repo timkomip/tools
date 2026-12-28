@@ -378,7 +378,7 @@ func TestDoPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := capture(t, func() { DoPrune(cfg, ScanRoots(cfg, false)) })
+	out := capture(t, func() { DoPrune(cfg, nil) })
 	if !strings.Contains(out, "removed broken ghost") {
 		t.Errorf("output = %q", out)
 	}
@@ -389,7 +389,7 @@ func TestDoPrune(t *testing.T) {
 		t.Error("prune removed a healthy link")
 	}
 
-	out = capture(t, func() { DoPrune(cfg, ScanRoots(cfg, false)) })
+	out = capture(t, func() { DoPrune(cfg, nil) })
 	if !strings.Contains(out, "no broken links") {
 		t.Errorf("output = %q", out)
 	}

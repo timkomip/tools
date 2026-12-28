@@ -27,7 +27,11 @@ List flags:
   --diffs             only skills whose copies differ
   --unique            only skills that live in a single root
   --diff NAME [A B]   unified diff of NAME between two roots
-  --prune             delete broken symlinks
+  --prune             delete broken symlinks that point into a root. Links in the
+                      store, links pointing outside every root or into a missing
+                      one, and (without --all) dot-entries are kept and reported
+    --dry-run, -n     with --prune: show what would be removed, remove nothing
+    --include-store   with --prune: also delete every broken link in the store
 
 Global flags (accepted anywhere on the line):
   --config PATH       config file to use

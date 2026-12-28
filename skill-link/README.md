@@ -58,6 +58,18 @@ config dir has no `skills/` yet, the tool creates it.
 List flags are `--diffs` for skills whose copies differ, `--unique` for skills in a single root,
 `--diff NAME [A B]` for a unified diff between two roots, and `--prune` to delete broken symlinks.
 
+`--prune` only deletes broken links that point into one of the configured roots, the kind `link`
+creates. It keeps and reports the rest:
+
+- Broken links in the store. You put those there yourself, perhaps for a drive that is not mounted.
+  `--prune --include-store` deletes them too, wherever they point.
+- Links pointing outside every root. Remove them by hand.
+- Links into a root that is missing or unreadable right now, since the skills may still exist.
+- Dot-entries, unless you pass `--all`.
+
+`--prune --dry-run` (or `-n`) lists what would be removed and removes nothing. If a link cannot be
+removed, prune reports it, carries on with the others and exits 1.
+
 Global flags work anywhere on the line. They are `--config PATH`, `--all` to include dot-entries
 such as `.system`, and `--no-color`.
 

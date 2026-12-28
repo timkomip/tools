@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -125,6 +127,9 @@ func DoConfig(cfg *Config) int {
 
 // DoList is the default command: the audit report and its variants.
 func DoList(cfg *Config, args []string) int {
+	if len(args) > 0 && args[0] == "--prune" {
+		return DoPrune(cfg, args[1:])
+	}
 	sc := ScanRoots(cfg, showHidden)
 	diverged := MarkDivergence(cfg, sc)
 
@@ -141,33 +146,125 @@ func DoList(cfg *Config, args []string) int {
 	case "--unique", "-u":
 		PrintReport(cfg, sc, diverged, "unique")
 		return 0
-	case "--prune":
-		return DoPrune(cfg, sc)
 	}
 	fmt.Fprintf(os.Stderr, "unknown option %q; try --help\n", args[0])
 	return 2
 }
 
-// DoPrune deletes symlinks whose target is gone.
-func DoPrune(cfg *Config, sc *Scan) int {
-	found := false
+// DoPrune deletes symlinks whose target is gone, but only the ones this tool
+// could have made: links outside the store that point into a configured root.
+func DoPrune(cfg *Config, args []string) int {
+	dryRun, includeStore := false, false
+	for _, a := range args {
+		switch a {
+		case "--dry-run", "-n":
+			dryRun = true
+		case "--include-store":
+			includeStore = true
+		default:
+			fmt.Fprintf(os.Stderr, "unknown argument %q; usage: skill-link --prune [--dry-run] [--include-store]\n", a)
+			return 2
+		}
+	}
+
+	// Two labels can name one directory; visit it once, or its links count twice.
+	var roots []Root
+	seen := map[string]bool{}
+	for _, r := range cfg.Roots {
+		if real := realPath(r.Path); !seen[real] {
+			seen[real] = true
+			roots = append(roots, r)
+		}
+	}
+
+	storeReal := realPath(cfg.StoreDir())
+	sc := ScanRoots(cfg, true) // always look at dot-entries, to report the skipped ones
+	found, hidden, rc := false, 0, 0
+	var inStore []string
 	for _, n := range sc.Names() {
-		for _, r := range cfg.Roots {
+		for _, r := range roots {
 			e, ok := sc.Skills[n][r.Label]
 			if !ok || e.Kind != KindBroken {
 				continue
 			}
 			found = true
+			isStore := realPath(r.Path) == storeReal
+			owner, owned := rootPointedInto(cfg, r.Path, e.Target)
+			_, statErr := os.Stat(e.Path)
+			keep := ""
+			switch {
+			case strings.HasPrefix(n, ".") && !showHidden:
+				hidden++
+				continue
+			case isStore && !includeStore:
+				inStore = append(inStore, fmt.Sprintf("%s -> %s", n, tildePath(e.Target)))
+				continue
+			case errors.Is(statErr, fs.ErrPermission):
+				keep = "no permission to check its target"
+			case !isStore && !owned:
+				keep = "points outside every root"
+			case !isStore && !isDir(owner.Path):
+				// An unmounted store makes every healthy link into it look broken.
+				keep = fmt.Sprintf("root %s is not available", blue(owner.Label))
+			}
+			if keep != "" {
+				fmt.Println(noopLine(fmt.Sprintf("kept %s in %s: %s (%s)",
+					bold(n), blue(r.Label), keep, tildePath(e.Target))))
+				continue
+			}
+			what := fmt.Sprintf("broken %s from %s  %s", bold(n), blue(r.Label),
+				dim(tildePath(e.Path)+" -> "+tildePath(e.Target)))
+			if dryRun {
+				fmt.Println(noopLine("would remove " + what))
+				continue
+			}
 			if err := os.Remove(e.Path); err != nil {
 				fmt.Println(errLine(err.Error()))
-				return 1
+				rc = 1
+				continue
 			}
-			fmt.Println(okLine(fmt.Sprintf("removed broken %s from %s  %s",
-				bold(n), blue(r.Label), dim(tildePath(e.Path)))))
+			fmt.Println(okLine("removed " + what))
 		}
+	}
+	if len(inStore) > 0 {
+		fmt.Println(noopLine(fmt.Sprintf("skipped %d broken link(s) in the store (%s); "+
+			"remove them by hand or pass --include-store", len(inStore), blue(cfg.Store))))
+		for _, l := range inStore {
+			fmt.Println(dim("     " + l))
+		}
+	}
+	if hidden > 0 {
+		fmt.Println(noopLine(fmt.Sprintf("%d hidden broken link(s) skipped; pass --all", hidden)))
 	}
 	if !found {
 		fmt.Println("no broken links")
 	}
-	return 0
+	return rc
+}
+
+// rootPointedInto finds the configured root that the raw target of a link in dir
+// falls inside. Both sides are resolved, since roots often sit behind symlinks.
+func rootPointedInto(cfg *Config, dir, target string) (Root, bool) {
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(realPath(dir), target)
+	}
+	target = resolveMissing(target)
+	for _, r := range cfg.Roots {
+		if strings.HasPrefix(target, resolveMissing(r.Path)+string(os.PathSeparator)) {
+			return r, true
+		}
+	}
+	return Root{}, false
+}
+
+// resolveMissing resolves symlinks in as much of p as exists and keeps the rest.
+func resolveMissing(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolveMissing(parent), filepath.Base(p))
 }
