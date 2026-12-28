@@ -91,6 +91,7 @@ func TestPrintReport(t *testing.T) {
 		"CONTENT DIFFERS",
 		"alpha",
 		"legend:",
+		"→ext",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report is missing %q\n%s", want, out)

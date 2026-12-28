@@ -110,7 +110,7 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 	printDiverged(cfg, sc, diverged)
 
 	fmt.Println(dim("legend: ") + green("●") + dim(" real dir   ") + cyan("→root") +
-		dim(" symlink   ") + red("✗") + dim(" broken link   ") + dim("-") +
+		dim(" symlink   ") + cyan("→ext") + dim(" symlink outside every root   ") + red("✗") + dim(" broken link   ") + dim("-") +
 		dim(" absent   ") + yellow("a/b") + dim(" content group when copies differ"))
 	fmt.Println()
 }

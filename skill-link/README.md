@@ -10,9 +10,9 @@ $ skill-link
 SKILLS   store: ~/.agents/skills
          config: ~/.config/skill-link/config.toml
 
-  agents       ~/.agents/skills                    17 skills
-  claude       ~/.claude/skills                    10 skills
-  codex        ~/.codex/skills                      2 skills
+  agents  ~/.agents/skills                    17 skills
+  claude  ~/.claude/skills                    10 skills
+  codex   ~/.codex/skills                      1 skill
 
                agents  claude  codex
 ------------------------------------
@@ -20,13 +20,13 @@ acli             ●    →agents    -
 commit           ●    →agents →agents
 eli5             -       ●       -
 
-legend: ● real dir   →root symlink   ✗ broken link   - absent   a/b content group when copies differ
+legend: ● real dir   →root symlink   →ext symlink outside every root   ✗ broken link   - absent   a/b content group when copies differ
 ```
 
 ## Build and install
 
-Go 1.26 (pinned in `mise.toml`) and nothing else. With [mise](https://mise.jdx.dev) installed,
-`mise install` gets the toolchain.
+Building needs only Go 1.26 (pinned in `mise.toml`). With [mise](https://mise.jdx.dev) installed,
+`mise install` gets the toolchain. At run time, `--diff` needs `diff(1)` on your `PATH`.
 
 ```sh
 make                # build ./bin/skill-link
@@ -46,20 +46,34 @@ SKILL_LINK_INSTALL_DIR=/usr/local/bin make install
 | Command | What it does |
 | --- | --- |
 | `skill-link` | Audit report (same as `list`) |
-| `skill-link link <skill>... <dest>...` | Symlink skills from the store into one or more dests |
-| `skill-link unlink <skill>... <dest>...` | Remove those symlinks (never touches real directories) |
-| `skill-link init [--force]` | Write a starter config file |
+| `skill-link link [--force] <skill>... <dest>...` | Symlink skills from the store into one or more dests. `--force` (`-f`) replaces a symlink that points elsewhere, never a real directory |
+| `skill-link unlink <skill>... <dest>...` | Remove the symlinks with those names, wherever they point (never touches real directories) |
+| `skill-link init [--force]` | Write a starter config file. `--force` (`-f`) overwrites an existing one |
 | `skill-link config` | Show the resolved config and where it came from |
 
 A `<dest>` is either a root label from the table (`claude`, `codex`, ...) or a path. Paths may
-point to an agent config dir (`~/.claude`) or directly to a skills dir (`~/.claude/skills`). If a
-config dir has no `skills/` yet, the tool creates it.
+point to an agent config dir (`~/.claude`) or directly to a skills dir (`~/.claude/skills`), and may
+be relative (`.claude`). If a config dir has no `skills/` yet, `link` creates it.
 
-List flags are `--diffs` for skills whose copies differ, `--unique` for skills in a single root,
-`--diff NAME [A B]` for a unified diff between two roots, and `--prune` to delete broken symlinks.
+Skills come first and dests last. The first argument is always a skill, even when a root has the same
+name, so `link codex claude` links the skill `codex` into the root `claude`. After that, the labels,
+paths and agent config dirs at the end of the line are the dests. If a bare name is both a skill and a
+directory here, it is read as the skill; write `./name` for the directory.
+
+Flags for the report (`skill-link` or `skill-link list`):
+
+| Flag | What it does |
+| --- | --- |
+| `--diffs` | Only skills whose copies differ |
+| `--unique`, `-u` | Only skills in a single root |
+| `--check` | Exit 1 if any link is broken or any copies differ. Goes with the plain report, `--diffs` or `--unique` |
+| `--diff NAME [A B]`, `-d` | Unified diff of `NAME` between two roots. With only `A`, between the store copy and `A`. Exits like `diff(1)`: 0 identical, 1 different, 2 trouble |
+| `--prune` | Delete broken symlinks |
 
 Global flags work anywhere on the line. They are `--config PATH`, `--all` to include dot-entries
-such as `.system`, and `--no-color`.
+such as `.system`, and `--no-color`. `-h` or `--help` after a command prints help for that command.
+
+Errors go to stderr. Without `--check` or `--diff`, the report exits 0 whatever it finds.
 
 ## Configuration
 
@@ -67,7 +81,9 @@ The config file is TOML. The first of these that exists wins:
 
 1. `--config PATH`
 2. `$SKILL_LINK_CONFIG`
-3. `$XDG_CONFIG_HOME/skill-link/config.toml` (default `~/.config/skill-link/config.toml`)
+3. `$XDG_CONFIG_HOME/skill-link/config.toml`, or `~/.config/skill-link/config.toml` when
+   `XDG_CONFIG_HOME` is unset or relative. Only one of the two is checked, and `init` writes to the
+   same one.
 4. Built-in defaults: whichever of `~/.agents`, `~/.claude`, and `~/.codex` exist
 
 With options 1 and 2, a missing file is an error. With option 3 it silently falls through to the
@@ -86,13 +102,14 @@ codex       = "~/.codex/skills"
 
 [options]
 ignore_names   = [".DS_Store", ".git", "__pycache__", ".skill-lock.json"]
-config_markers = ["skills", "settings.json", "config.toml", "AGENTS.md", "CLAUDE.md"]
+config_markers = ["skills", "settings.json", "settings.local.json", "config.toml",
+                  "projects", "plugins", "AGENTS.md", "CLAUDE.md"]
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `roots` | Label → path. The label is the column heading and the name you pass to `link`/`unlink`; key order is column order. A path whose last component is not `skills` gets `skills` appended, so `~/.claude-work` and `~/.claude-work/skills` are the same thing. `~` and `$VARS` are expanded. |
-| `store` | Which root holds the real directories; everything else symlinks into it. A label, or a path matching one of the roots. Defaults to the first root. |
+| `roots` | Label → path. The label is the column heading and the name you pass to `link`/`unlink`; key order is column order. A path whose last component is not `skills` gets `skills` appended, so `~/.claude-work` and `~/.claude-work/skills` are the same thing. `~` and `$VARS` are expanded; an unset variable is an error. A relative path starts at the config file's directory. |
+| `store` | Which root holds the real directories; everything else symlinks into it. A label, or a path matching one of the roots. Defaults to the root labelled `agents`, or the first root if there is none. |
 | `options.ignore_names` | Skipped when hashing a skill to compare copies. Optional. |
 | `options.config_markers` | What makes a path look like an agent config dir, which is what `link` checks before creating a `skills/` dir in it. Optional. |
 

@@ -48,8 +48,9 @@ CONFIG
     codex  = "~/.codex/skills"
 
     [options]
-    ignore_names   = [".DS_Store", ".git"]
-    config_markers = ["skills", "settings.json", "AGENTS.md"]
+    ignore_names   = [".DS_Store", ".git", "__pycache__", ".skill-lock.json"]
+    config_markers = ["skills", "settings.json", "settings.local.json", "config.toml",
+                      "projects", "plugins", "AGENTS.md", "CLAUDE.md"]
 
   roots   label = path. The key is the column label in the table, and the key
           order is the column order. A path whose last component is not "skills"
@@ -57,7 +58,7 @@ CONFIG
           same thing. A relative path starts at the config file's directory, and
           an unset $VAR is an error.
   store   which root holds the real directories — a label, or a path matching one
-          of the roots. Defaults to the first root.
+          of the roots. Defaults to the root labelled "agents", else the first root.
   options optional. ignore_names: skipped when hashing a skill for comparison.
           config_markers: what makes a path look like an agent config dir.
 
@@ -72,9 +73,9 @@ same name.
 
 const listFlagsHelp = `List flags:
   --diffs             only skills whose copies differ
-  --unique            only skills that live in a single root
-  --diff NAME [A B]   unified diff of NAME between two roots; with only A, between
-                      the store copy and A. Exits like diff(1): 0 identical,
+  --unique, -u        only skills that live in a single root
+  --diff NAME [A B]   (or -d) unified diff of NAME between two roots; with only A,
+                      between the store copy and A. Exits like diff(1): 0 identical,
                       1 different, 2 trouble
   --prune             delete broken symlinks
   --check             exit 1 if any link is broken or any copies differ; goes with

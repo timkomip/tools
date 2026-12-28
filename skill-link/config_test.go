@@ -173,6 +173,17 @@ config_markers = ["AGENTS.md"]
 	}
 }
 
+func TestExampleConfigShowsTheDefaults(t *testing.T) {
+	testHome(t)
+	cfg, err := loadConfigFile("config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Ignore, defaultIgnore) || !reflect.DeepEqual(cfg.Markers, defaultMarkers) {
+		t.Errorf("ignore = %v, markers = %v; want the built-in defaults", cfg.Ignore, cfg.Markers)
+	}
+}
+
 func TestParseConfigErrors(t *testing.T) {
 	testHome(t)
 	tests := []struct {
