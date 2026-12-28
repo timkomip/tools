@@ -279,7 +279,7 @@ func TestDoLink(t *testing.T) {
 		mkSkill(t, store, "gamma", "g")
 		mkSkill(t, codex, "gamma", "local edits")
 
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoLink(cfg, []string{"gamma", "codex"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -298,7 +298,7 @@ func TestDoLink(t *testing.T) {
 		if err := os.Symlink(elsewhere, filepath.Join(claude, "delta")); err != nil {
 			t.Fatal(err)
 		}
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoLink(cfg, []string{"delta", "claude"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -310,7 +310,7 @@ func TestDoLink(t *testing.T) {
 
 	t.Run("skill must live in the store", func(t *testing.T) {
 		mkSkill(t, claude, "orphan", "o")
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoLink(cfg, []string{"orphan", "codex"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -324,7 +324,7 @@ func TestDoLink(t *testing.T) {
 	})
 
 	t.Run("refuses the store as a dest", func(t *testing.T) {
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoLink(cfg, []string{"alpha", "agents"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -409,7 +409,7 @@ func TestDoUnlink(t *testing.T) {
 
 	t.Run("refuses to delete a real directory", func(t *testing.T) {
 		mkSkill(t, claude, "local", "l")
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoUnlink(cfg, []string{"local", "claude"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -423,7 +423,7 @@ func TestDoUnlink(t *testing.T) {
 	})
 
 	t.Run("refuses to unlink from the store", func(t *testing.T) {
-		out := capture(t, func() {
+		out := captureStderr(t, func() {
 			if rc := DoUnlink(cfg, []string{"alpha", "agents"}); rc != 1 {
 				t.Errorf("rc = %d, want 1", rc)
 			}
@@ -446,6 +446,38 @@ func TestDoUnlink(t *testing.T) {
 			t.Errorf("output = %q", out)
 		}
 	})
+}
+
+func TestErrorsGoToStderr(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[1].Path, "orphan", "real dir outside the store")
+
+	tests := []struct {
+		name string
+		run  func() int
+		want string
+	}{
+		{"link", func() int { return DoLink(cfg, []string{"orphan", "claude"}) }, "it is a real dir in: claude"},
+		{"unlink", func() int { return DoUnlink(cfg, []string{"orphan", "claude"}) }, "refusing to delete"},
+		{"dest", func() int { return DoUnlink(cfg, []string{"orphan", "/nope"}) }, "no such directory"},
+		{"init", func() int { return DoInit(writeTemp(t), nil) }, "already exists"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, rc := captureAll(t, tc.run)
+			if rc != 1 || stdout != "" || !strings.Contains(stderr, "err ") || !strings.Contains(stderr, tc.want) {
+				t.Errorf("rc = %d, stdout = %q, stderr = %q; want 1 and %q on stderr only", rc, stdout, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func writeTemp(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, "")
+	return path
 }
 
 func TestDoPrune(t *testing.T) {

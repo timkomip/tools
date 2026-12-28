@@ -235,7 +235,7 @@ func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int
 	for _, a := range args {
 		d, err := ResolveDest(cfg, a, create)
 		if err != nil {
-			fmt.Println(errLine(err.Error()))
+			fmt.Fprintln(os.Stderr, errLine(err.Error()))
 			rc = 1
 			continue
 		}
@@ -270,11 +270,11 @@ func DoLink(cfg *Config, args []string) int {
 			valid = append(valid, source{n, src})
 			continue
 		case err == nil:
-			fmt.Println(errLine(fmt.Sprintf("%s: %s is not a real directory", bold(n), tildePath(src))))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s is not a real directory", bold(n), tildePath(src))))
 		default:
-			fmt.Println(errLine(fmt.Sprintf("%s: no such skill in the store (%s)", bold(n), tildePath(store))))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: no such skill in the store (%s)", bold(n), tildePath(store))))
 			if where := realCopiesElsewhere(cfg, n); len(where) > 0 {
-				fmt.Println(dim(fmt.Sprintf("     it is a real dir in: %s — move it to the store first",
+				fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("     it is a real dir in: %s — move it to the store first",
 					strings.Join(where, ", "))))
 			}
 		}
@@ -292,7 +292,7 @@ func DoLink(cfg *Config, args []string) int {
 	kept := dests[:0]
 	for _, d := range dests {
 		if realPath(d.Path) == storeReal {
-			fmt.Println(errLine(fmt.Sprintf("%s: that's the store itself", d.Label)))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: that's the store itself", d.Label)))
 			rc = 1
 			continue
 		}
@@ -314,22 +314,22 @@ func DoLink(cfg *Config, args []string) int {
 			case isLink && !pathExists(path):
 				os.Remove(path)
 				if err := makeLink(s.path, path, d.Path); err != nil {
-					fmt.Println(errLine(err.Error()))
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
 					rc = 1
 					continue
 				}
 				fmt.Println(okLine(fmt.Sprintf("%s -> %s (replaced broken link)", bold(s.name), blue(d.Label))))
 			case isLink:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s",
 					bold(s.name), d.Label, tildePath(realPath(path)))))
 				rc = 1
 			case err == nil:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s already has a real directory — not clobbering",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s already has a real directory — not clobbering",
 					bold(s.name), d.Label)))
 				rc = 1
 			default:
 				if err := makeLink(s.path, path, d.Path); err != nil {
-					fmt.Println(errLine(err.Error()))
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
 					rc = 1
 					continue
 				}
@@ -370,7 +370,7 @@ func DoUnlink(cfg *Config, args []string) int {
 	for _, n := range names {
 		for _, d := range dests {
 			if realPath(d.Path) == storeReal {
-				fmt.Println(errLine(fmt.Sprintf("%s: refusing to unlink from the store (%s)", bold(n), d.Label)))
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: refusing to unlink from the store (%s)", bold(n), d.Label)))
 				rc = 1
 				continue
 			}
@@ -387,7 +387,7 @@ func DoUnlink(cfg *Config, args []string) int {
 			case err != nil:
 				fmt.Println(noopLine(fmt.Sprintf("%s not linked in %s", bold(n), blue(d.Label))))
 			default:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s holds a real directory, not a link — refusing to delete",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s holds a real directory, not a link — refusing to delete",
 					bold(n), d.Label)))
 				rc = 1
 			}

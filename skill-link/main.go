@@ -32,6 +32,8 @@ List flags:
                       the store copy and A. Exits like diff(1): 0 identical,
                       1 different, 2 trouble
   --prune             delete broken symlinks
+  --check             exit 1 if any link is broken or any copies differ; goes with
+                      the plain report, --diffs or --unique
 
 Global flags (accepted anywhere on the line):
   --config PATH       config file to use

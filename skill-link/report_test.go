@@ -192,6 +192,46 @@ func TestDoList(t *testing.T) {
 	}
 }
 
+func TestDoListCheck(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+	mkSkill(t, store, "alpha", "a")
+	check := func(args ...string) int {
+		_, _, rc := captureAll(t, func() int { return DoList(cfg, args) })
+		return rc
+	}
+
+	if rc := check("--check"); rc != 0 {
+		t.Errorf("clean: rc = %d, want 0", rc)
+	}
+
+	symlinkBroken(t, store, claude, "ghost")
+	for _, args := range [][]string{{"--check"}, {"--check", "--unique"}, {"--diffs", "--check"}} {
+		if rc := check(args...); rc != 1 {
+			t.Errorf("broken link, %v: rc = %d, want 1", args, rc)
+		}
+	}
+	if rc := check(); rc != 0 {
+		t.Errorf("without --check: rc = %d, want 0", rc)
+	}
+
+	if err := os.Remove(filepath.Join(claude, "ghost")); err != nil {
+		t.Fatal(err)
+	}
+	mkSkill(t, claude, "alpha", "different")
+	if rc := check("--check"); rc != 1 {
+		t.Errorf("diverged copies: rc = %d, want 1", rc)
+	}
+
+	// --check describes the report, so it does not combine with an action.
+	for _, args := range [][]string{{"--prune", "--check"}, {"--check", "--diff", "alpha"}} {
+		if rc := check(args...); rc != 2 {
+			t.Errorf("%v: rc = %d, want 2", args, rc)
+		}
+	}
+}
+
 func TestDoDiff(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")
