@@ -38,17 +38,21 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 	fmt.Println(bold("SKILLS") + dim("   store: "+tildePath(cfg.StoreDir())))
 	fmt.Println(dim("         config: " + cfg.Source))
 	fmt.Println()
+	labelW := labelWidth(cfg.Roots)
 	for _, r := range sc.Roots {
 		status := red("missing")
 		if r.Exists {
 			status = fmt.Sprintf("%3d skills", r.Count)
+			if r.Count == 1 {
+				status = "  1 skill"
+			}
 			if r.Broken > 0 {
 				status += red(fmt.Sprintf("  +%d broken", r.Broken))
 			}
 		}
-		fmt.Printf("  %s %s %s\n", blue(ljust(r.Label, 12)), ljust(tildePath(r.Path), 34), status)
+		fmt.Printf("  %s  %s %s\n", blue(ljust(r.Label, labelW)), ljust(tildePath(r.Path), 34), status)
 		if len(r.Strays) > 0 {
-			fmt.Printf("  %s %s\n", strings.Repeat(" ", 10), dim("stray files: "+strings.Join(r.Strays, ", ")))
+			fmt.Printf("  %s  %s\n", strings.Repeat(" ", labelW), dim("stray files: "+strings.Join(r.Strays, ", ")))
 		}
 	}
 	fmt.Println()

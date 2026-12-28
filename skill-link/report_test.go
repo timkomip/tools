@@ -117,6 +117,33 @@ func TestPrintReport(t *testing.T) {
 	}
 }
 
+func TestPrintReportRootLines(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "a-rather-long-label")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "a")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "a")
+	mkSkill(t, cfg.Roots[1].Path, "beta", "b")
+
+	sc := ScanRoots(cfg, false)
+	out := capture(t, func() { PrintReport(cfg, sc, nil, "") })
+
+	var one, two string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasSuffix(l, "  1 skill") {
+			one = l
+		}
+		if strings.HasSuffix(l, "  2 skills") {
+			two = l
+		}
+	}
+	if one == "" || two == "" {
+		t.Fatalf("want a line ending in `1 skill` and one in `2 skills`:\n%s", out)
+	}
+	if strings.Index(one, "~/") != strings.Index(two, "~/") {
+		t.Errorf("paths do not line up:\n%s\n%s", one, two)
+	}
+}
+
 func TestPrintReportFilters(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")
