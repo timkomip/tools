@@ -80,17 +80,13 @@ func ScanRoots(cfg *Config, showHidden bool) *Scan {
 	}
 
 	// owningRoot answers "which root does this resolved path live in?"
-	owningRoot := func(target string) (label, skill string) {
+	owningRoot := func(target string) string {
 		for _, rr := range realRoots {
-			if target == rr.path {
-				return rr.label, ""
-			}
-			if strings.HasPrefix(target, rr.path+string(os.PathSeparator)) {
-				rest := target[len(rr.path)+1:]
-				return rr.label, strings.SplitN(rest, string(os.PathSeparator), 2)[0]
+			if target == rr.path || strings.HasPrefix(target, rr.path+string(os.PathSeparator)) {
+				return rr.label
 			}
 		}
-		return "", ""
+		return ""
 	}
 
 	for i := range sc.Roots {
@@ -128,7 +124,7 @@ func ScanRoots(cfg *Config, showHidden bool) *Scan {
 			e := &Entry{Kind: KindDir, Path: full, Target: target, Hash: treeHash(target, ignore)}
 			if isLink {
 				e.Kind = KindLink
-				e.TargetRoot, _ = owningRoot(target)
+				e.TargetRoot = owningRoot(target)
 			}
 			sc.add(name, root.Label, e)
 			root.Count++

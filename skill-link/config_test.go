@@ -83,7 +83,7 @@ alpha  = "~/.alpha"
 		t.Fatal(err)
 	}
 	want := []string{"zeta", "agents", "alpha"}
-	if got := cfg.Labels(); !reflect.DeepEqual(got, want) {
+	if got := labelsOf(cfg.Roots); !reflect.DeepEqual(got, want) {
 		t.Errorf("labels = %v, want %v", got, want)
 	}
 }
@@ -273,8 +273,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "only" {
-			t.Errorf("labels = %v, want the explicit file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "only" {
+			t.Errorf("labels = %v, want the explicit file", labelsOf(cfg.Roots))
 		}
 	})
 
@@ -298,8 +298,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromenv" {
-			t.Errorf("labels = %v", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromenv" {
+			t.Errorf("labels = %v", labelsOf(cfg.Roots))
 		}
 	})
 
@@ -314,8 +314,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromxdg" {
-			t.Errorf("labels = %v, want the XDG file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromxdg" {
+			t.Errorf("labels = %v, want the XDG file", labelsOf(cfg.Roots))
 		}
 	})
 
@@ -368,7 +368,7 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if !cfg.fromDefaults() {
 			t.Fatalf("source = %q, want the built-in defaults", cfg.Source)
 		}
-		if got := cfg.Labels(); !reflect.DeepEqual(got, []string{"agents", "claude"}) {
+		if got := labelsOf(cfg.Roots); !reflect.DeepEqual(got, []string{"agents", "claude"}) {
 			t.Errorf("labels = %v", got)
 		}
 		if cfg.Store != "agents" {
@@ -380,8 +380,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromhome" {
-			t.Errorf("labels = %v, want the ~/.config file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromhome" {
+			t.Errorf("labels = %v, want the ~/.config file", labelsOf(cfg.Roots))
 		}
 	})
 

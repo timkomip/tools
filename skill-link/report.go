@@ -73,7 +73,7 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 		return
 	}
 
-	labels := cfg.Labels()
+	labels := labelsOf(cfg.Roots)
 	widths := make([]int, len(labels))
 	for i, l := range labels {
 		widths[i] = max(width(l), 8)

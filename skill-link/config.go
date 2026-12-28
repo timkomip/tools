@@ -51,14 +51,6 @@ type Config struct {
 	Source  string // where this came from, for `skill-link config`
 }
 
-func (c *Config) Labels() []string {
-	out := make([]string, len(c.Roots))
-	for i, r := range c.Roots {
-		out[i] = r.Label
-	}
-	return out
-}
-
 func (c *Config) Root(label string) (Root, bool) {
 	for _, r := range c.Roots {
 		if r.Label == label {
@@ -68,12 +60,10 @@ func (c *Config) Root(label string) (Root, bool) {
 	return Root{}, false
 }
 
-// StoreDir is the skills dir holding the real skill directories.
+// StoreDir is the skills dir holding the real skill directories. Loading a config
+// already checked that the store is one of the roots.
 func (c *Config) StoreDir() string {
-	r, ok := c.Root(c.Store)
-	if !ok {
-		fatalf("store %q is not one of the roots", c.Store)
-	}
+	r, _ := c.Root(c.Store)
 	return r.Path
 }
 
