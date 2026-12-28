@@ -39,7 +39,7 @@ const (
 // templateVars are the placeholders a worktrees template may use.
 var templateVars = []string{"repo", "branch", "slug", "repo_root", "parent"}
 
-// Overrides are the settings a [[repos]] or [[rules]] block may replace. An
+// Overrides are the settings a [[repos]] block may replace. An
 // unset key falls through to the layer below.
 type Overrides struct {
 	Worktrees string

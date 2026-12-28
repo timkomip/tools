@@ -72,7 +72,7 @@ func renderConfig(sample string) string {
 	b.WriteString("# is called after its directory.\n")
 	b.WriteString("# [[repos]]\n")
 	b.WriteString("# name      = \"relay\"\n")
-	fmt.Fprintf(&b, "# location  = %q\n", sample+"/fluent-relay")
+	fmt.Fprintf(&b, "# location  = %q\n", sample+"/event-relay")
 	b.WriteString("# copy      = [\"mise.toml\", \".env.local\"]\n")
 	return b.String()
 }
