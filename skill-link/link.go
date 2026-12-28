@@ -158,16 +158,33 @@ func linkStyle(dir string) string {
 	return "abs"
 }
 
+// symlink is os.Symlink, swappable so tests can inject a bad target.
+var symlink = os.Symlink
+
+// makeLink symlinks path, an entry of dir, to src. A link that would not lead
+// back to src is removed again and reported as an error.
 func makeLink(src, path, dir string) error {
 	target := src
 	if linkStyle(dir) == "rel" {
-		rel, err := filepath.Rel(dir, src)
+		// The kernel reads a relative target from the dir the link physically
+		// lives in, so resolve symlinks before working out the path.
+		rel, err := filepath.Rel(realPath(dir), realPath(src))
 		if err != nil {
 			return err
 		}
 		target = rel
 	}
-	return os.Symlink(target, path)
+	if err := symlink(target, path); err != nil {
+		return err
+	}
+	if realPath(path) != realPath(src) {
+		msg := fmt.Sprintf("%s: link to %s does not resolve to %s", tildePath(path), target, tildePath(src))
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("%s, and could not be removed: %w", msg, err)
+		}
+		return fmt.Errorf("%s — removed it", msg)
+	}
+	return nil
 }
 
 // splitArgs separates skill names from dests. A dest is a root label or a path.
