@@ -201,8 +201,8 @@ func TestDoDiff(t *testing.T) {
 	sc := ScanRoots(cfg, false)
 
 	out := capture(t, func() {
-		if rc := DoDiff(cfg, sc, []string{"alpha"}); rc != 0 {
-			t.Errorf("rc = %d", rc)
+		if rc := DoDiff(cfg, sc, []string{"alpha"}); rc != 1 {
+			t.Errorf("rc = %d, want 1 when the copies differ", rc)
 		}
 	})
 	if !strings.Contains(out, "alpha: agents vs claude") {
@@ -212,14 +212,80 @@ func TestDoDiff(t *testing.T) {
 	if rc := capture2(t, func() int { return DoDiff(cfg, sc, nil) }); rc != 2 {
 		t.Error("a missing NAME should be a usage error")
 	}
-	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"nope"}) }); rc != 1 {
-		t.Error("an unknown skill should exit 1")
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"nope"}) }); rc != 2 {
+		t.Error("an unknown skill should exit 2")
 	}
-	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"solo"}) }); rc != 1 {
-		t.Error("a skill in one root should exit 1")
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"solo"}) }); rc != 2 {
+		t.Error("a skill in one root should exit 2")
 	}
-	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"alpha", "agents", "nope"}) }); rc != 1 {
-		t.Error("an unknown root should exit 1")
+	if rc := capture2(t, func() int { return DoDiff(cfg, sc, []string{"alpha", "agents", "nope"}) }); rc != 2 {
+		t.Error("an unknown root should exit 2")
+	}
+}
+
+func TestDoDiffIdentical(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "same")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "same")
+	sc := ScanRoots(cfg, false)
+
+	out, _, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"alpha"}) })
+	if rc != 0 || !strings.Contains(out, "identical") {
+		t.Errorf("rc = %d, output = %q; want 0 and identical", rc, out)
+	}
+}
+
+func TestDoDiffTrouble(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "one")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "two")
+	symlinkBroken(t, cfg.Roots[0].Path, cfg.Roots[1].Path, "half")
+	mkSkill(t, cfg.Roots[0].Path, "half", "h")
+	sc := ScanRoots(cfg, false)
+
+	// diff(1) itself exits 2 when it cannot read a side.
+	if _, _, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"half"}) }); rc != 2 {
+		t.Errorf("unreadable copy rc = %d, want 2", rc)
+	}
+
+	t.Setenv("PATH", "/nonexistent")
+	out, stderr, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{"alpha"}) })
+	if rc != 2 || !strings.Contains(stderr, "diff(1) not found") {
+		t.Errorf("rc = %d, stderr = %q; want 2 and a missing diff(1) error", rc, stderr)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want nothing", out)
+	}
+}
+
+func TestDoDiffOneRoot(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude", "codex")
+	mkSkill(t, cfg.Roots[0].Path, "alpha", "one")
+	mkSkill(t, cfg.Roots[1].Path, "alpha", "two")
+	mkSkill(t, cfg.Roots[2].Path, "alpha", "three")
+	mkSkill(t, cfg.Roots[1].Path, "outside", "x") // not in the store
+	mkSkill(t, cfg.Roots[2].Path, "outside", "y")
+	mkSkill(t, cfg.Roots[0].Path, "solo", "s")
+	sc := ScanRoots(cfg, false)
+
+	tests := []struct {
+		name, root, want string
+		rc               int
+	}{
+		{"alpha", "codex", "alpha: agents vs codex", 1},
+		{"alpha", "agents", "alpha: claude vs agents", 1}, // the store against the first other copy
+		{"outside", "codex", "outside: claude vs codex", 1},
+		{"solo", "agents", "", 2},
+		{"alpha", "nope", "", 2},
+	}
+	for _, tc := range tests {
+		out, _, rc := captureAll(t, func() int { return DoDiff(cfg, sc, []string{tc.name, tc.root}) })
+		if rc != tc.rc || !strings.Contains(out, tc.want) {
+			t.Errorf("--diff %s %s: rc = %d, output = %q; want %d, %q", tc.name, tc.root, rc, out, tc.rc, tc.want)
+		}
 	}
 }
 

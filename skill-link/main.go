@@ -28,7 +28,9 @@ same name.
 List flags:
   --diffs             only skills whose copies differ
   --unique            only skills that live in a single root
-  --diff NAME [A B]   unified diff of NAME between two roots
+  --diff NAME [A B]   unified diff of NAME between two roots; with only A, between
+                      the store copy and A. Exits like diff(1): 0 identical,
+                      1 different, 2 trouble
   --prune             delete broken symlinks
 
 Global flags (accepted anywhere on the line):
