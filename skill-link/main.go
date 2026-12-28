@@ -15,9 +15,13 @@ other agent config dir gets a symlink into it.
 Usage:
   skill-link                              audit report (same as ` + "`list`" + `)
   skill-link list [flags]                 audit report
-  skill-link link <skill>... <dest>...    symlink skill(s) from the store into dest(s)
+  skill-link link [--force] <skill>... <dest>...
+                                          symlink skill(s) from the store into dest(s);
+                                          --force (-f) replaces a link that points
+                                          elsewhere, never a real directory
   skill-link unlink <skill>... <dest>...  remove those symlink(s)
-  skill-link init [--force]               write a starter config file
+  skill-link init [--force]               write a starter config file; --force (-f)
+                                          overwrites an existing one
   skill-link config                       show the resolved config and where it came from
 
 A dest is either a root label from the table (claude, codex, ...) or a path — an

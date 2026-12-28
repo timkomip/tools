@@ -344,6 +344,50 @@ func TestDoLink(t *testing.T) {
 	})
 }
 
+func TestDoLinkForce(t *testing.T) {
+	home := testHome(t)
+	cfg := testConfig(t, home, "agents", "claude")
+	store, claude := cfg.Roots[0].Path, cfg.Roots[1].Path
+	src := mkSkill(t, store, "alpha", "a")
+	elsewhere := mkSkill(t, filepath.Join(home, "elsewhere"), "alpha", "other")
+	link := filepath.Join(claude, "alpha")
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, rc := captureAll(t, func() int { return DoLink(cfg, []string{"alpha", "claude"}) })
+	if rc != 1 || !strings.Contains(stderr, "--force") || realPath(link) != elsewhere {
+		t.Errorf("without --force: rc = %d, stderr = %q, link -> %s", rc, stderr, realPath(link))
+	}
+
+	for _, args := range [][]string{{"--force", "alpha", "claude"}, {"alpha", "claude", "-f"}} {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, link); err != nil {
+			t.Fatal(err)
+		}
+		out, stderr, rc := captureAll(t, func() int { return DoLink(cfg, args) })
+		if rc != 0 || realPath(link) != src {
+			t.Errorf("%v: rc = %d, stderr = %q, link -> %s", args, rc, stderr, realPath(link))
+		}
+		if !strings.Contains(out, "~/elsewhere/alpha") {
+			t.Errorf("%v: output should name the old target, got %q", args, out)
+		}
+	}
+	if !isDir(elsewhere) {
+		t.Error("the old target itself must survive")
+	}
+
+	// A real directory is never replaced.
+	mkSkill(t, store, "beta", "b")
+	local := mkSkill(t, claude, "beta", "local edits")
+	_, stderr, rc = captureAll(t, func() int { return DoLink(cfg, []string{"--force", "beta", "claude"}) })
+	if rc != 1 || !strings.Contains(stderr, "not clobbering") || isSymlink(t, local) || !lexists(filepath.Join(local, "SKILL.md")) {
+		t.Errorf("real dir with --force: rc = %d, stderr = %q", rc, stderr)
+	}
+}
+
 func TestDoLinkUsesRelativeStyle(t *testing.T) {
 	home := testHome(t)
 	cfg := testConfig(t, home, "agents", "claude")

@@ -247,12 +247,17 @@ func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int
 	return dests, rc
 }
 
-// DoLink symlinks skills out of the store into one or more dests.
+// DoLink symlinks skills out of the store into one or more dests. --force also
+// replaces a symlink that points elsewhere, but never a real directory.
 func DoLink(cfg *Config, args []string) int {
+	rest := filterNames(args, func(a string) bool { return a != "--force" && a != "-f" })
+	force := len(rest) < len(args)
+	args = rest
+
 	names, destArgs, err := splitArgs(cfg, args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, "usage: skill-link link <skill>... <dest>...")
+		fmt.Fprintln(os.Stderr, "usage: skill-link link [--force] <skill>... <dest>...")
 		return 2
 	}
 
@@ -319,8 +324,22 @@ func DoLink(cfg *Config, args []string) int {
 					continue
 				}
 				fmt.Println(okLine(fmt.Sprintf("%s -> %s (replaced broken link)", bold(s.name), blue(d.Label))))
+			case isLink && force:
+				old, _ := os.Readlink(path)
+				if err := os.Remove(path); err != nil {
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
+					rc = 1
+					continue
+				}
+				if err := makeLink(s.path, path, d.Path); err != nil {
+					fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%v (removed the old link -> %s)", err, tildePath(old))))
+					rc = 1
+					continue
+				}
+				fmt.Println(okLine(fmt.Sprintf("%s -> %s (replaced link to %s)",
+					bold(s.name), blue(d.Label), tildePath(old))))
 			case isLink:
-				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s — pass --force to replace it",
 					bold(s.name), d.Label, tildePath(realPath(path)))))
 				rc = 1
 			case err == nil:
