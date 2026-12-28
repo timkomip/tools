@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 const usage = `skill-link — manage agent skills that live in one store and are symlinked out.
@@ -124,6 +125,12 @@ func run() int {
 		return 0
 	case "init":
 		return DoInit(configPath, args[1:])
+	case "", "config", "link", "unlink", "list":
+	default:
+		if !strings.HasPrefix(cmd, "-") {
+			fmt.Fprintf(os.Stderr, "unknown command %q; try --help\n", cmd)
+			return 2
+		}
 	}
 
 	cfg, err := LoadConfig(configPath)

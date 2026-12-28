@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +78,31 @@ func TestTakeGlobalFlags(t *testing.T) {
 func TestTakeGlobalFlagsNeedsAPath(t *testing.T) {
 	if _, _, err := takeGlobalFlags([]string{"list", "--config"}); err == nil {
 		t.Fatal("expected an error when --config has no value")
+	}
+}
+
+// runMain runs the whole command line the way main does.
+func runMain(t *testing.T, args ...string) (stdout, stderr string, rc int) {
+	t.Helper()
+	old := os.Args
+	defer func() { os.Args = old }()
+	os.Args = append([]string{"skill-link"}, args...)
+	return captureAll(t, run)
+}
+
+func TestUnknownCommand(t *testing.T) {
+	testHome(t) // no agent dirs: the typo must be reported before the config is loaded
+	stdout, stderr, rc := runMain(t, "lnik", "commit", "claude")
+	if rc != 2 || stdout != "" || !strings.Contains(stderr, `unknown command "lnik"`) {
+		t.Errorf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
+	}
+}
+
+func TestUnknownOption(t *testing.T) {
+	home := testHome(t)
+	mkDir(t, home+"/.claude")
+	_, stderr, rc := runMain(t, "--lnik")
+	if rc != 2 || !strings.Contains(stderr, `unknown option "--lnik"`) {
+		t.Errorf("rc = %d, stderr = %q", rc, stderr)
 	}
 }
