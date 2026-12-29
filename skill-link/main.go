@@ -77,7 +77,11 @@ const listFlagsHelp = `List flags:
   --diff NAME [A B]   (or -d) unified diff of NAME between two roots; with only A,
                       between the store copy and A. Exits like diff(1): 0 identical,
                       1 different, 2 trouble
-  --prune             delete broken symlinks
+  --prune             delete broken symlinks that point into a root. Links in the
+                      store, links pointing outside every root or into a missing
+                      one, and (without --all) dot-entries are kept and reported
+    --dry-run, -n     with --prune: show what would be removed, remove nothing
+    --include-store   with --prune: also delete every broken link in the store
   --check             exit 1 if any link is broken or any copies differ, 2 if the
                       config cannot be loaded; goes with the plain report, --diffs
                       or --unique

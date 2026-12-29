@@ -136,7 +136,7 @@ func printBroken(cfg *Config, sc *Scan) {
 	for _, r := range rows {
 		fmt.Printf("  %s %s -> %s\n", bold(ljust(r.name, 24)), blue(r.label), dim(tildePath(r.e.Target)))
 	}
-	fmt.Println(dim("  prune them: skill-link --prune"))
+	fmt.Println(dim("  prune them: skill-link --prune  (preview with --dry-run)"))
 	fmt.Println()
 }
 

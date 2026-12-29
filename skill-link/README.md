@@ -68,7 +68,19 @@ Flags for the report (`skill-link` or `skill-link list`):
 | `--unique`, `-u` | Only skills in a single root |
 | `--check` | Exit 1 if any link is broken or any copies differ, 2 if the config cannot be loaded. Goes with the plain report, `--diffs` or `--unique` |
 | `--diff NAME [A B]`, `-d` | Unified diff of `NAME` between two roots, by default the first two real copies that differ. Skips `ignore_names`. With only `A`, between the store copy and `A`. Exits like `diff(1)`: 0 identical, 1 different, 2 trouble |
-| `--prune` | Delete broken symlinks |
+| `--prune [--dry-run] [--include-store]` | Delete broken symlinks that point into a root (see below) |
+
+`--prune` only deletes broken links that point into one of the configured roots, the kind `link`
+creates. It keeps and reports the rest:
+
+- Broken links in the store. You put those there yourself, perhaps for a drive that is not mounted.
+  `--prune --include-store` deletes them too, wherever they point.
+- Links pointing outside every root. Remove them by hand.
+- Links into a root that is missing or unreadable right now, since the skills may still exist.
+- Dot-entries, unless you pass `--all`.
+
+`--prune --dry-run` (or `-n`) lists what would be removed and removes nothing. If a link cannot be
+removed, prune reports it, carries on with the others and exits 1.
 
 Global flags work anywhere on the line. They are `--config PATH`, `--all` to include dot-entries
 such as `.system`, and `--no-color`. `-h` or `--help` after a command prints help for that command.
