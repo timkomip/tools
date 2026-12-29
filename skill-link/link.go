@@ -170,23 +170,70 @@ func makeLink(src, path, dir string) error {
 	return os.Symlink(target, path)
 }
 
-// splitArgs separates skill names from dests. A dest is a root label or a path.
-func splitArgs(cfg *Config, args []string) (skills, dests []string) {
-	labels := map[string]bool{}
-	for _, r := range cfg.Roots {
-		labels[r.Label] = true
+// looksLikePath reports whether an argument is spelled as a path rather than a name.
+func looksLikePath(a string) bool {
+	return strings.HasPrefix(a, "~") || strings.Contains(a, string(os.PathSeparator))
+}
+
+// knownSkill reports whether any root has an entry with this name.
+func knownSkill(cfg *Config, name string) bool {
+	if name == "." || name == ".." {
+		return false
 	}
-	for _, a := range args {
-		isPath := strings.HasPrefix(a, "~") || strings.HasPrefix(a, "/") ||
-			strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") ||
-			strings.Contains(a, string(os.PathSeparator))
-		if labels[a] || isPath {
-			dests = append(dests, a)
-		} else {
-			skills = append(skills, a)
+	for _, r := range cfg.Roots {
+		if lexists(filepath.Join(r.Path, name)) {
+			return true
 		}
 	}
-	return skills, dests
+	return false
+}
+
+// isDestArg reports whether a trailing argument names a dest: a root label, a
+// path, or a bare relative agent dir such as .claude or skills. Any other bare
+// name is taken as a skill even if a dir of that name exists here, so a mistyped
+// skill cannot turn into a dest; ./name says it is a dir.
+func isDestArg(cfg *Config, a string) bool {
+	if _, ok := cfg.Root(a); ok || looksLikePath(a) {
+		return true
+	}
+	if knownSkill(cfg, a) || (a != "skills" && !strings.HasPrefix(a, ".")) {
+		return false
+	}
+	path := expandPath(a)
+	return isDir(path) &&
+		(filepath.Base(path) == "skills" || isDir(filepath.Join(path, "skills")) || looksLikeConfigDir(cfg, path))
+}
+
+// splitArgs separates skill names from dests by position: the first argument is
+// always a skill, and the longest run of dests at the end are the dests. The
+// error names the argument that made the split impossible.
+func splitArgs(cfg *Config, args []string) (skills, dests []string, err error) {
+	if len(args) == 0 {
+		return nil, nil, destErrorf("no skill or dest given")
+	}
+	i := len(args)
+	for i > 1 && isDestArg(cfg, args[i-1]) {
+		i--
+	}
+	skills, dests = args[:i], args[i:]
+	for _, a := range skills {
+		if looksLikePath(a) {
+			return nil, nil, destErrorf("%q is a path, but a skill name is expected there (skills first, then dests)", a)
+		}
+		if _, ok := cfg.Root(a); ok && !knownSkill(cfg, a) {
+			return nil, nil, destErrorf("%q is a root label, but a skill name is expected there (skills first, then dests)", a)
+		}
+	}
+	if len(args) == 1 {
+		return nil, nil, destErrorf("%q is the only argument; both a skill and a dest are needed", args[0])
+	}
+	if last := args[len(args)-1]; len(dests) == 0 && isDir(expandPath(last)) {
+		return nil, nil, destErrorf("no dest: %q is read as a skill name; write ./%s if you mean the directory", last, last)
+	}
+	if len(dests) == 0 {
+		return nil, nil, destErrorf("no dest: %q is not a root label, a path or an agent config dir", args[len(args)-1])
+	}
+	return skills, dests, nil
 }
 
 // resolveDests resolves every dest argument, reporting each failure as it goes.
@@ -194,7 +241,7 @@ func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int
 	for _, a := range args {
 		d, err := ResolveDest(cfg, a, create)
 		if err != nil {
-			fmt.Println(errLine(err.Error()))
+			fmt.Fprintln(os.Stderr, errLine(err.Error()))
 			rc = 1
 			continue
 		}
@@ -206,11 +253,17 @@ func resolveDests(cfg *Config, args []string, create bool) (dests []Dest, rc int
 	return dests, rc
 }
 
-// DoLink symlinks skills out of the store into one or more dests.
+// DoLink symlinks skills out of the store into one or more dests. --force also
+// replaces a symlink that points elsewhere, but never a real directory.
 func DoLink(cfg *Config, args []string) int {
-	names, destArgs := splitArgs(cfg, args)
-	if len(names) == 0 || len(destArgs) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: skill-link link <skill>... <dest>...")
+	rest := filterNames(args, func(a string) bool { return a != "--force" && a != "-f" })
+	force := len(rest) < len(args)
+	args = rest
+
+	names, destArgs, err := splitArgs(cfg, args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprint(os.Stderr, linkUsage)
 		return 2
 	}
 
@@ -228,11 +281,11 @@ func DoLink(cfg *Config, args []string) int {
 			valid = append(valid, source{n, src})
 			continue
 		case err == nil:
-			fmt.Println(errLine(fmt.Sprintf("%s: %s is not a real directory", bold(n), tildePath(src))))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s is not a real directory", bold(n), tildePath(src))))
 		default:
-			fmt.Println(errLine(fmt.Sprintf("%s: no such skill in the store (%s)", bold(n), tildePath(store))))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: no such skill in the store (%s)", bold(n), tildePath(store))))
 			if where := realCopiesElsewhere(cfg, n); len(where) > 0 {
-				fmt.Println(dim(fmt.Sprintf("     it is a real dir in: %s — move it to the store first",
+				fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("     it is a real dir in: %s — move it to the store first",
 					strings.Join(where, ", "))))
 			}
 		}
@@ -250,7 +303,7 @@ func DoLink(cfg *Config, args []string) int {
 	kept := dests[:0]
 	for _, d := range dests {
 		if realPath(d.Path) == storeReal {
-			fmt.Println(errLine(fmt.Sprintf("%s: that's the store itself", d.Label)))
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: that's the store itself", d.Label)))
 			rc = 1
 			continue
 		}
@@ -272,22 +325,36 @@ func DoLink(cfg *Config, args []string) int {
 			case isLink && !pathExists(path):
 				os.Remove(path)
 				if err := makeLink(s.path, path, d.Path); err != nil {
-					fmt.Println(errLine(err.Error()))
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
 					rc = 1
 					continue
 				}
 				fmt.Println(okLine(fmt.Sprintf("%s -> %s (replaced broken link)", bold(s.name), blue(d.Label))))
+			case isLink && force:
+				old, _ := os.Readlink(path)
+				if err := os.Remove(path); err != nil {
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
+					rc = 1
+					continue
+				}
+				if err := makeLink(s.path, path, d.Path); err != nil {
+					fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%v (removed the old link -> %s)", err, tildePath(old))))
+					rc = 1
+					continue
+				}
+				fmt.Println(okLine(fmt.Sprintf("%s -> %s (replaced link to %s)",
+					bold(s.name), blue(d.Label), tildePath(old))))
 			case isLink:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s link points elsewhere -> %s — pass --force to replace it",
 					bold(s.name), d.Label, tildePath(realPath(path)))))
 				rc = 1
 			case err == nil:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s already has a real directory — not clobbering",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s already has a real directory — not clobbering",
 					bold(s.name), d.Label)))
 				rc = 1
 			default:
 				if err := makeLink(s.path, path, d.Path); err != nil {
-					fmt.Println(errLine(err.Error()))
+					fmt.Fprintln(os.Stderr, errLine(err.Error()))
 					rc = 1
 					continue
 				}
@@ -312,9 +379,10 @@ func realCopiesElsewhere(cfg *Config, name string) []string {
 
 // DoUnlink removes symlinks. It never deletes a real directory.
 func DoUnlink(cfg *Config, args []string) int {
-	names, destArgs := splitArgs(cfg, args)
-	if len(names) == 0 || len(destArgs) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: skill-link unlink <skill>... <dest>...")
+	names, destArgs, err := splitArgs(cfg, args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprint(os.Stderr, unlinkUsage)
 		return 2
 	}
 
@@ -327,7 +395,7 @@ func DoUnlink(cfg *Config, args []string) int {
 	for _, n := range names {
 		for _, d := range dests {
 			if realPath(d.Path) == storeReal {
-				fmt.Println(errLine(fmt.Sprintf("%s: refusing to unlink from the store (%s)", bold(n), d.Label)))
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: refusing to unlink from the store (%s)", bold(n), d.Label)))
 				rc = 1
 				continue
 			}
@@ -344,7 +412,7 @@ func DoUnlink(cfg *Config, args []string) int {
 			case err != nil:
 				fmt.Println(noopLine(fmt.Sprintf("%s not linked in %s", bold(n), blue(d.Label))))
 			default:
-				fmt.Println(errLine(fmt.Sprintf("%s: %s holds a real directory, not a link — refusing to delete",
+				fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: %s holds a real directory, not a link — refusing to delete",
 					bold(n), d.Label)))
 				rc = 1
 			}

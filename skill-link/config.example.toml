@@ -15,4 +15,5 @@ codex-work   = "~/.codex-work"
 # Both keys are optional; omit the table to keep the built-in defaults.
 [options]
 ignore_names   = [".DS_Store", ".git", "__pycache__", ".skill-lock.json"]
-config_markers = ["skills", "settings.json", "config.toml", "AGENTS.md", "CLAUDE.md"]
+config_markers = ["skills", "settings.json", "settings.local.json", "config.toml",
+                  "projects", "plugins", "AGENTS.md", "CLAUDE.md"]

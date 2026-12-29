@@ -29,7 +29,7 @@ func DoInit(explicit string, args []string) int {
 		path = expandPath(explicit)
 	}
 	if lexists(path) && !force {
-		fmt.Println(errLine(tildePath(path) + " already exists — pass --force to overwrite"))
+		fmt.Fprintln(os.Stderr, errLine(tildePath(path)+" already exists — pass --force to overwrite"))
 		return 1
 	}
 
@@ -128,24 +128,46 @@ func DoList(cfg *Config, args []string) int {
 	sc := ScanRoots(cfg, showHidden)
 	diverged := MarkDivergence(cfg, sc)
 
+	// --check turns the problems the report shows into exit code 1.
+	reportRC := 0
+	if rest := filterNames(args, func(a string) bool { return a != "--check" }); len(rest) < len(args) {
+		args = rest
+		if len(args) > 0 && (args[0] == "--diff" || args[0] == "-d" || args[0] == "--prune") {
+			fmt.Fprintf(os.Stderr, "--check does not go with %s\n", args[0])
+			return 2
+		}
+		if len(diverged) > 0 || hasBroken(sc) {
+			reportRC = 1
+		}
+	}
+
 	if len(args) == 0 {
 		PrintReport(cfg, sc, diverged, "")
-		return 0
+		return reportRC
 	}
 	switch args[0] {
 	case "--diff", "-d":
 		return DoDiff(cfg, sc, args[1:])
 	case "--diffs":
 		PrintReport(cfg, sc, diverged, "diffs")
-		return 0
+		return reportRC
 	case "--unique", "-u":
 		PrintReport(cfg, sc, diverged, "unique")
-		return 0
+		return reportRC
 	case "--prune":
 		return DoPrune(cfg, sc)
 	}
 	fmt.Fprintf(os.Stderr, "unknown option %q; try --help\n", args[0])
 	return 2
+}
+
+func hasBroken(sc *Scan) bool {
+	for _, r := range sc.Roots {
+		if r.Broken > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // DoPrune deletes symlinks whose target is gone.
@@ -159,7 +181,7 @@ func DoPrune(cfg *Config, sc *Scan) int {
 			}
 			found = true
 			if err := os.Remove(e.Path); err != nil {
-				fmt.Println(errLine(err.Error()))
+				fmt.Fprintln(os.Stderr, errLine(err.Error()))
 				return 1
 			}
 			fmt.Println(okLine(fmt.Sprintf("removed broken %s from %s  %s",

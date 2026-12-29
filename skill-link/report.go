@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,17 +38,21 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 	fmt.Println(bold("SKILLS") + dim("   store: "+tildePath(cfg.StoreDir())))
 	fmt.Println(dim("         config: " + cfg.Source))
 	fmt.Println()
+	labelW := labelWidth(cfg.Roots)
 	for _, r := range sc.Roots {
 		status := red("missing")
 		if r.Exists {
 			status = fmt.Sprintf("%3d skills", r.Count)
+			if r.Count == 1 {
+				status = "  1 skill"
+			}
 			if r.Broken > 0 {
 				status += red(fmt.Sprintf("  +%d broken", r.Broken))
 			}
 		}
-		fmt.Printf("  %s %s %s\n", blue(ljust(r.Label, 12)), ljust(tildePath(r.Path), 34), status)
+		fmt.Printf("  %s  %s %s\n", blue(ljust(r.Label, labelW)), ljust(tildePath(r.Path), 34), status)
 		if len(r.Strays) > 0 {
-			fmt.Printf("  %s %s\n", strings.Repeat(" ", 10), dim("stray files: "+strings.Join(r.Strays, ", ")))
+			fmt.Printf("  %s  %s\n", strings.Repeat(" ", labelW), dim("stray files: "+strings.Join(r.Strays, ", ")))
 		}
 	}
 	fmt.Println()
@@ -68,7 +73,7 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 		return
 	}
 
-	labels := cfg.Labels()
+	labels := labelsOf(cfg.Roots)
 	widths := make([]int, len(labels))
 	for i, l := range labels {
 		widths[i] = max(width(l), 8)
@@ -105,7 +110,7 @@ func PrintReport(cfg *Config, sc *Scan, diverged []string, only string) {
 	printDiverged(cfg, sc, diverged)
 
 	fmt.Println(dim("legend: ") + green("●") + dim(" real dir   ") + cyan("→root") +
-		dim(" symlink   ") + red("✗") + dim(" broken link   ") + dim("-") +
+		dim(" symlink   ") + cyan("→ext") + dim(" symlink outside every root   ") + red("✗") + dim(" broken link   ") + dim("-") +
 		dim(" absent   ") + yellow("a/b") + dim(" content group when copies differ"))
 	fmt.Println()
 }
@@ -182,21 +187,22 @@ func printDiverged(cfg *Config, sc *Scan, diverged []string) {
 		}
 		fmt.Printf("  %s %s\n", bold(ljust(n, 24)), strings.Join(parts, "  "))
 	}
-	fmt.Println(dim("  diff one: skill-link --diff <name> [rootA rootB]"))
+	fmt.Println(dim("  diff one: skill-link --diff <name> [root | rootA rootB]"))
 	fmt.Println()
 }
 
-// DoDiff shells out to diff(1) for two copies of one skill.
+// DoDiff shells out to diff(1) for two copies of one skill, and exits the way
+// diff(1) does: 0 identical, 1 different, 2 trouble.
 func DoDiff(cfg *Config, sc *Scan, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: skill-link --diff NAME [rootA rootB]")
+		fmt.Fprintln(os.Stderr, "usage: skill-link --diff NAME [ROOT | ROOT ROOT]")
 		return 2
 	}
 	name := args[0]
 	perRoot, ok := sc.Skills[name]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "no skill named %q\n", name)
-		return 1
+		return 2
 	}
 
 	var order []string
@@ -209,6 +215,19 @@ func DoDiff(cfg *Config, sc *Scan, args []string) int {
 	var a, b string
 	if len(args) >= 3 {
 		a, b = args[1], args[2]
+	} else if len(args) == 2 {
+		// One root: put it up against the store copy, or the first other real copy.
+		b = args[1]
+		if e, ok := perRoot[cfg.Store]; ok && b != cfg.Store && e.Kind != KindBroken {
+			a = cfg.Store
+		} else if other := filterNames(order, func(l string) bool {
+			return l != b && perRoot[l].Kind == KindDir
+		}); len(other) > 0 {
+			a = other[0]
+		} else {
+			fmt.Fprintf(os.Stderr, "%s has no other real copy to compare with root %q\n", name, b)
+			return 2
+		}
 	} else {
 		pick := filterNames(order, func(l string) bool { return perRoot[l].Kind == KindDir })
 		if len(pick) < 2 {
@@ -216,15 +235,30 @@ func DoDiff(cfg *Config, sc *Scan, args []string) int {
 		}
 		if len(pick) < 2 {
 			fmt.Fprintf(os.Stderr, "%s exists in only one root (%s)\n", name, order[0])
-			return 1
+			return 2
 		}
 		a, b = pick[0], pick[1]
+		for _, l := range pick { // prefer a pair that differs over an identical one
+			if perRoot[l].Kind == KindDir && perRoot[l].Hash != perRoot[a].Hash {
+				b = l
+				break
+			}
+		}
 	}
 	for _, l := range []string{a, b} {
 		if _, ok := perRoot[l]; !ok {
 			fmt.Fprintf(os.Stderr, "%s not in root %q (have: %s)\n", name, l, strings.Join(order, ", "))
-			return 1
+			return 2
 		}
+		if perRoot[l].Kind == KindBroken {
+			fmt.Fprintln(os.Stderr, errLine(fmt.Sprintf("%s: broken link in root %q", bold(name), l)))
+			return 2
+		}
+	}
+
+	if _, err := exec.LookPath("diff"); err != nil {
+		fmt.Fprintln(os.Stderr, errLine("diff(1) not found"))
+		return 2
 	}
 
 	pa, pb := perRoot[a].Target, perRoot[b].Target
@@ -232,12 +266,27 @@ func DoDiff(cfg *Config, sc *Scan, args []string) int {
 	fmt.Println(dim(fmt.Sprintf("  a = %s\n  b = %s", tildePath(pa), tildePath(pb))))
 	fmt.Println()
 
-	cmd := exec.Command("diff", "-ru", "--label", a+"/"+name, "--label", b+"/"+name, pa, pb)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err == nil {
-		fmt.Println(green("identical"))
+	argv := []string{"-ru", "--label", a + "/" + name, "--label", b + "/" + name}
+	for _, n := range cfg.Ignore { // so the verdict matches the report's
+		argv = append(argv, "-x", n)
 	}
-	return 0
+	cmd := exec.Command("diff", append(argv, pa, pb)...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		fmt.Println(green("identical"))
+		return 0
+	case errors.As(err, &exit):
+		if exit.ExitCode() == 1 {
+			return 1
+		}
+		return 2 // diff(1) has already said why
+	default:
+		fmt.Fprintln(os.Stderr, errLine(err.Error()))
+		return 2
+	}
 }
 
 func filterNames(names []string, keep func(string) bool) []string {

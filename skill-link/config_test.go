@@ -83,7 +83,7 @@ alpha  = "~/.alpha"
 		t.Fatal(err)
 	}
 	want := []string{"zeta", "agents", "alpha"}
-	if got := cfg.Labels(); !reflect.DeepEqual(got, want) {
+	if got := labelsOf(cfg.Roots); !reflect.DeepEqual(got, want) {
 		t.Errorf("labels = %v, want %v", got, want)
 	}
 }
@@ -173,6 +173,17 @@ config_markers = ["AGENTS.md"]
 	}
 }
 
+func TestExampleConfigShowsTheDefaults(t *testing.T) {
+	testHome(t)
+	cfg, err := loadConfigFile("config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Ignore, defaultIgnore) || !reflect.DeepEqual(cfg.Markers, defaultMarkers) {
+		t.Errorf("ignore = %v, markers = %v; want the built-in defaults", cfg.Ignore, cfg.Markers)
+	}
+}
+
 func TestParseConfigErrors(t *testing.T) {
 	testHome(t)
 	tests := []struct {
@@ -198,6 +209,50 @@ func TestParseConfigErrors(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err, tc.wantSubstr)
 			}
 		})
+	}
+}
+
+func TestParseConfigUnsetVariable(t *testing.T) {
+	testHome(t)
+	t.Setenv("SKILL_LINK_TEST_SET", "/opt/agents")
+	tests := []struct{ name, data, want string }{
+		{"root", "[roots]\nwork = \"$SKILL_LINK_TEST_UNSET/.claude\"\n", "roots.work: $SKILL_LINK_TEST_UNSET is not set"},
+		{"braces", "[roots]\nwork = \"${SKILL_LINK_TEST_UNSET}/.claude\"\n", "roots.work: $SKILL_LINK_TEST_UNSET is not set"},
+		{"store", "store = \"$SKILL_LINK_TEST_UNSET/x\"\n[roots]\na = \"~/.a\"\n", "store: $SKILL_LINK_TEST_UNSET is not set"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseConfig(tc.data, "t.toml")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	cfg, err := ParseConfig("[roots]\nwork = \"$SKILL_LINK_TEST_SET/.claude\"\n", "t.toml")
+	if err != nil || cfg.Roots[0].Path != "/opt/agents/.claude/skills" {
+		t.Errorf("cfg = %+v, err = %v; a set variable should expand", cfg, err)
+	}
+}
+
+func TestRelativeRootsResolveAgainstTheConfigFile(t *testing.T) {
+	home := testHome(t)
+	path := filepath.Join(home, "conf", "c.toml")
+	writeFile(t, path, "store = \"./x\"\n[roots]\nother = \"../y\"\nrel = \"./x\"\n")
+
+	for _, cwd := range []string{home, "/"} {
+		t.Chdir(cwd)
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Root{
+			{"other", filepath.Join(home, "y", "skills")},
+			{"rel", filepath.Join(home, "conf", "x", "skills")},
+		}
+		if !reflect.DeepEqual(cfg.Roots, want) || cfg.Store != "rel" {
+			t.Errorf("from %s: roots = %v, store = %q; want %v, rel", cwd, cfg.Roots, cfg.Store, want)
+		}
 	}
 }
 
@@ -229,8 +284,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "only" {
-			t.Errorf("labels = %v, want the explicit file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "only" {
+			t.Errorf("labels = %v, want the explicit file", labelsOf(cfg.Roots))
 		}
 	})
 
@@ -254,8 +309,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromenv" {
-			t.Errorf("labels = %v", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromenv" {
+			t.Errorf("labels = %v", labelsOf(cfg.Roots))
 		}
 	})
 
@@ -270,8 +325,45 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromxdg" {
-			t.Errorf("labels = %v, want the XDG file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromxdg" {
+			t.Errorf("labels = %v, want the XDG file", labelsOf(cfg.Roots))
+		}
+	})
+
+	t.Run("a set XDG_CONFIG_HOME replaces ~/.config, as init does", func(t *testing.T) {
+		home := testHome(t)
+		mkDir(t, filepath.Join(home, ".claude"))
+		xdg := filepath.Join(home, "xdg")
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		writeFile(t, filepath.Join(home, ".config", configSubdir, configName), "[roots]\nfromhome = \"~/.claude\"\n")
+
+		cfg, err := LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.fromDefaults() {
+			t.Errorf("source = %q, want the built-in defaults", cfg.Source)
+		}
+
+		if rc := capture2(t, func() int { return DoInit("", nil) }); rc != 0 {
+			t.Fatalf("init rc = %d", rc)
+		}
+		cfg, err = LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "~/xdg/skill-link/config.toml"; cfg.Source != want {
+			t.Errorf("source = %q, want the file init wrote, %q", cfg.Source, want)
+		}
+	})
+
+	t.Run("a relative XDG_CONFIG_HOME is ignored", func(t *testing.T) {
+		home := testHome(t)
+		t.Chdir(home)
+		t.Setenv("XDG_CONFIG_HOME", "xdg")
+		want := filepath.Join(home, ".config", configSubdir, configName)
+		if got := defaultConfigPath(); got != want {
+			t.Errorf("defaultConfigPath() = %q, want %q", got, want)
 		}
 	})
 
@@ -287,7 +379,7 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if !cfg.fromDefaults() {
 			t.Fatalf("source = %q, want the built-in defaults", cfg.Source)
 		}
-		if got := cfg.Labels(); !reflect.DeepEqual(got, []string{"agents", "claude"}) {
+		if got := labelsOf(cfg.Roots); !reflect.DeepEqual(got, []string{"agents", "claude"}) {
 			t.Errorf("labels = %v", got)
 		}
 		if cfg.Store != "agents" {
@@ -299,8 +391,8 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Labels()[0] != "fromhome" {
-			t.Errorf("labels = %v, want the ~/.config file", cfg.Labels())
+		if labelsOf(cfg.Roots)[0] != "fromhome" {
+			t.Errorf("labels = %v, want the ~/.config file", labelsOf(cfg.Roots))
 		}
 	})
 
