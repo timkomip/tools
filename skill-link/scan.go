@@ -179,6 +179,16 @@ func sha256Sum(b []byte) []byte {
 	return sum[:]
 }
 
+// groupMark labels the i-th content group: a to z, then aa, ab and so on, the
+// way a spreadsheet names its columns.
+func groupMark(i int) string {
+	mark := ""
+	for ; i >= 0; i = i/26 - 1 {
+		mark = string(rune('a'+i%26)) + mark
+	}
+	return mark
+}
+
 // MarkDivergence tags the real copies of a skill with a group letter whenever
 // they are not all identical, and returns the names of those skills.
 func MarkDivergence(cfg *Config, sc *Scan) []string {
@@ -200,7 +210,7 @@ func MarkDivergence(cfg *Config, sc *Scan) []string {
 		}
 		for _, e := range perRoot {
 			if e.Kind == KindDir {
-				e.Mark = string("abcdefg"[indexOf(hashes, e.Hash)])
+				e.Mark = groupMark(indexOf(hashes, e.Hash))
 			}
 		}
 		diverged = append(diverged, name)
