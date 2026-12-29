@@ -203,7 +203,12 @@ func TestPruneContinuesPastErrors(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(claude, 0o755) })
 
-	wantOutput(t, prune(t, cfg, 1), "permission denied", "removed broken a from codex", "removed broken c from codex")
+	out, stderr, rc := captureAll(t, func() int { return DoList(cfg, []string{"--prune"}) })
+	if rc != 1 {
+		t.Errorf("rc = %d, want 1", rc)
+	}
+	wantOutput(t, stderr, "permission denied")
+	wantOutput(t, out, "removed broken a from codex", "removed broken c from codex")
 	for _, p := range others {
 		if lexists(p) {
 			t.Errorf("%s survived", p)
